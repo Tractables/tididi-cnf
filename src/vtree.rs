@@ -24,7 +24,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 use vitri::cnf::CnfFormula;
-use tididi::vtree::{Home, VarId, Vtree};
+use tididi::vtree::{VarId, Vtree};
 
 use crate::config::Config;
 use crate::convert::{diagram_var, vtree_from_vitri};
@@ -159,10 +159,11 @@ impl VtreeBuild {
         if implied > 0 {
             eprintln!("[vtree] implied clauses: {implied}");
         }
-        self.root = bound(run.eng, Arc::unwrap_or_clone(self.root));
+        let sums = run.config.mode.counts_unweighted();
+        self.root = bound(run.eng, Arc::unwrap_or_clone(self.root), sums);
         self.components = self.components.map(|components| {
             components.into_iter().map(|mut component| {
-                component.vtree = bound(run.eng, Arc::unwrap_or_clone(component.vtree));
+                component.vtree = bound(run.eng, Arc::unwrap_or_clone(component.vtree), sums);
                 component
             }).collect()
         });
@@ -181,9 +182,11 @@ impl VtreeBuild {
     }
 }
 
-/// `vtree` attached to `engine` as a home.
-pub(crate) fn bound(engine: &tididi::Engine, vtree: Vtree) -> Arc<Vtree> {
-    Arc::clone(&Home::new(engine.bind_vtree(vtree)))
+/// `vtree` attached to `engine` as a home, counted when its diagrams are
+/// summed out without weights ([`crate::compile::home_for`]).
+pub(crate) fn bound(engine: &tididi::Engine, vtree: Vtree, sums: bool) -> Arc<Vtree> {
+    let home = crate::compile::home_for(engine, vtree, None, sums).expect("an unweighted home is always made");
+    Arc::clone(&home)
 }
 
 /// An independent component of a formula: its clauses, and the formula

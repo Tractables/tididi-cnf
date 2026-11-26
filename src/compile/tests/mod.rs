@@ -1,5 +1,6 @@
 use super::*;
 use tididi::Engine;
+use tididi::vtree::Home;
 use tididi::limits::StopAt;
 use crate::test_support::{connected_eight_var_formula, dimacs};
 use std::time::Duration;

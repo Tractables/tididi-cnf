@@ -37,7 +37,7 @@ use std::time::Instant;
 use num_bigint::BigUint;
 use tididi::{Engine, OperationError};
 use tididi::diagram::{Arithmetic, RationalWeights, Tdd, WeightValue, Weights};
-use tididi::vtree::{Home, VarId, Vtree};
+use tididi::vtree::{VarId, Vtree};
 use vitri::cnf::CnfFormula;
 
 use crate::Error;
@@ -45,7 +45,7 @@ use crate::budget::{deadline_passed, deadline_scope};
 use crate::problem::WeightedCount;
 use crate::vtree::{Component, ComponentVtree};
 use component::{CompileJob, PassOutput, compile_split, detected_split};
-pub(crate) use component::{check_partition, check_vtree};
+pub(crate) use component::{check_partition, check_vtree, home_for};
 use minimize::minimize_full;
 use step::compile_component;
 
@@ -437,17 +437,19 @@ pub(crate) fn compile_with(
             }
             ComponentPlan::Detect => {
                 if let Some(detected) = formula.detect_components() {
-                    let split = detected_split(eng, formula, detected);
+                    let split = detected_split(eng, formula, detected, weights.is_none() && job.output.marginalizes());
                     return compile_split(eng, formula, &split, weights.as_ref(), job);
                 }
             }
             ComponentPlan::Whole => {}
         }
     }
-    // A weighted compile runs on a home that holds the weights.
+    // A weighted compile runs on a home that holds the weights and an
+    // unweighted count on a counted one ([`component::home_for`]); a home the
+    // caller made is kept.
     let home = match (weights, vtree.home()) {
         (None, Some(home)) => home,
-        (weights, _) => component::weighted_home(eng, Vtree::clone(vtree), weights)?,
+        (weights, _) => component::home_for(eng, Vtree::clone(vtree), weights, job.output.marginalizes())?,
     };
     let vtree = &home;
     if formula.clauses().is_empty() {
@@ -567,11 +569,11 @@ where
         let sub_formula = scratch.sub();
         let sub_vtree = build_sub_vtree(sub_formula).ok_or(GiveUp::Stopped)?;
         reported(component::check_vtree(sub_formula.num_vars(), &sub_vtree))?;
-        let home = Home::new(eng.bind_vtree(Arc::unwrap_or_clone(sub_vtree)));
         // The projected variables, in this component's local numbering.
         let comp_forget =
             forget.as_ref().map(|forget| component::local_vars_in(&comp.local_to_global, forget));
         let output = comp_forget.as_ref().map_or(PassOutput::Count, PassOutput::ProjectedCount);
+        let home = reported(component::home_for(eng, Arc::unwrap_or_clone(sub_vtree), None, output.marginalizes()))?;
         let job = CompileJob { deadline, output, run };
         let compiled = reported(compile_component(eng, sub_formula, &home, job))?;
         let sub_count = compiled.projected_count(eng).map_err(|_| GiveUp::OutOfMemory)?;

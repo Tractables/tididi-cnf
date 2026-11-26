@@ -1,4 +1,5 @@
 use super::*;
+use tididi::vtree::Home;
 use crate::test_support::{dimacs, formula, three_variable_formula};
 
 /// A spec is vitri's grammar, whose own tests cover it: a spec it reads is

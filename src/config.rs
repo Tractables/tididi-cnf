@@ -324,6 +324,12 @@ impl Mode {
         self.vitri().token()
     }
 
+    /// Whether the mode sums diagrams out without weights, so its homes are
+    /// counted ([`crate::compile::home_for`]).
+    pub(crate) fn counts_unweighted(self) -> bool {
+        matches!(self, Mode::Mc | Mode::Pmc)
+    }
+
     /// The count one `c t` line and a `c p show` line declare: the `c t` type,
     /// made projected by a show line.
     fn from_header(header_type: Option<vitri::cnf::Mode>, show: bool) -> Option<Self> {

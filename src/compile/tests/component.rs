@@ -78,3 +78,31 @@ fn implied_clauses_follow_the_components_own_and_keep_its_count() {
             .unwrap();
     assert_eq!(count, crate::test_support::brute_projected_count(&formula, 0..5));
 }
+
+/// `home_for` makes a counted home for an unweighted sum, a weighted one when
+/// given weights and a plain one otherwise; a count compiled on the counted
+/// home stays on it and counts as on a plain home.
+#[test]
+fn an_unweighted_count_runs_on_a_counted_home() {
+    use tididi::diagram::{Arithmetic, RationalWeights, Weights};
+    use crate::compile::{CompileOptions, CompileRun, ComponentPlan, compile_with};
+    let eng = &Engine::new();
+    assert!(home_for(eng, Vtree::balanced(4), None, true).unwrap().is_counted());
+    assert!(!home_for(eng, Vtree::balanced(4), None, false).unwrap().is_counted());
+    let weights = Weights::new(RationalWeights::unit(4), Arithmetic::ExactRational);
+    let weighted = home_for(eng, Vtree::balanced(4), Some(weights), true).unwrap();
+    assert!(weighted.weights().is_some() && !weighted.is_counted());
+
+    // x1 ∧ x2 ∧ (x3 ↔ x4) over ((x1 x3) (x2 x4)), x3 and x4 summed out.
+    let formula = dimacs(4, &[&[1][..], &[2], &[3, -4], &[-3, 4]]);
+    let vtree = Vtree::balanced_over(&[VarId(1), VarId(3), VarId(2), VarId(4)]).unwrap();
+    let count = |sums: bool| {
+        let home = home_for(eng, Vtree::clone(&vtree), None, sums).unwrap();
+        let options = CompileOptions { plan: ComponentPlan::Whole, output: Output::Count, ..Default::default() };
+        let compiled = compile_with(eng, &formula, &home, options, CompileRun::default()).unwrap();
+        assert!(compiled.diagram.vtree().is_on(&home));
+        compiled.diagram.model_count().unwrap()
+    };
+    assert_eq!(count(true), count(false));
+    assert_eq!(count(true), 2u32.into());
+}

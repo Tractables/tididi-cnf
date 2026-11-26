@@ -282,13 +282,14 @@ pub(crate) fn check_partition(formula: &CnfFormula, components: &[ComponentVtree
 /// The split [`super::ComponentPlan::Detect`] compiles: each of the
 /// `detected` clause groups with its variables in ascending order and a
 /// balanced vtree over them, the default for a caller that passes one vtree
-/// for the whole formula. Each vtree is a home.
-pub(crate) fn detected_split(eng: &Engine, formula: &CnfFormula, detected: Vec<Vec<usize>>) -> Vec<ComponentVtree> {
+/// for the whole formula. Each vtree is a home, counted when `sums`
+/// ([`home_for`]).
+pub(crate) fn detected_split(eng: &Engine, formula: &CnfFormula, detected: Vec<Vec<usize>>, sums: bool) -> Vec<ComponentVtree> {
     detected
         .into_iter()
         .map(|clause_indices| {
             let component = Component::from_clauses(formula, clause_indices);
-            let vtree = crate::vtree::bound(eng, Vtree::balanced(component.local_to_global.len() as u32));
+            let vtree = crate::vtree::bound(eng, Vtree::balanced(component.local_to_global.len() as u32), sums);
             ComponentVtree { vtree, component }
         })
         .collect()
@@ -322,7 +323,7 @@ pub(crate) fn compile_split(
         .collect::<Result<Vec<_>, _>>()
         .and_then(|renamed| Vtree::graft(&renamed, &free_vars))
         .map_err(|error| GiveUp::Invalid(format!("the components do not graft: {error}")))?;
-    let home = weighted_home(eng, whole, weights.cloned())?;
+    let home = home_for(eng, whole, weights.cloned(), job.output.marginalizes())?;
     let mut parts: Vec<Tdd> = Vec::with_capacity(components.len());
     let mut forgotten = 0;
     let mut peak_pairs = 0;
@@ -345,11 +346,11 @@ pub(crate) fn compile_split(
         let own = match weights {
             Some(weights) => {
                 let local = weights.algebra().restated(l2g).expect("a component's variables are the formula's, all weighted");
-                weighted_home(eng, Vtree::clone(sub_vtree), Some(Weights::new(local, weights.arithmetic())))?
+                home_for(eng, Vtree::clone(sub_vtree), Some(Weights::new(local, weights.arithmetic())), output.marginalizes())?
             }
             None => match sub_vtree.home() {
                 Some(own) => own,
-                None => Home::new(eng.bind_vtree(Vtree::clone(sub_vtree))),
+                None => home_for(eng, Vtree::clone(sub_vtree), None, output.marginalizes())?,
             },
         };
         let comp = compile_component(eng, scratch.sub(), &own, CompileJob { output, ..job })?;
@@ -383,13 +384,21 @@ pub(crate) fn compile_split(
     Ok(Compiled { diagram, forgotten, peak_pairs })
 }
 
-/// `vtree` bound to `eng` as a home, weighted by `weights` when given.
-pub(crate) fn weighted_home(eng: &Engine, vtree: Vtree, weights: Option<Weights>) -> Result<Home, GiveUp> {
+/// `vtree` bound to `eng` as a home: weighted by `weights` when given,
+/// counted when its diagrams are summed out (`sums`) without weights, plain
+/// otherwise. A counted home stores a pair a node repeats above a summed-out
+/// level once, with its number of copies; the library keeps that form for
+/// unweighted sums only. An unweighted `vtree` that is already a home stays
+/// the home it is.
+pub(crate) fn home_for(eng: &Engine, vtree: Vtree, weights: Option<Weights>, sums: bool) -> Result<Home, GiveUp> {
     let vtree = eng.bind_vtree(vtree);
-    match weights {
-        Some(weights) => Home::weighted(vtree, weights).map_err(|error| GiveUp::Invalid(error.to_string())),
-        None => Ok(Home::new(vtree)),
+    match (weights, vtree.home()) {
+        (Some(weights), _) => Home::weighted(vtree, weights),
+        (None, Some(home)) => Ok(home),
+        (None, None) if sums => Home::counted(vtree),
+        (None, None) => Ok(Home::new(vtree)),
     }
+    .map_err(|error| GiveUp::Invalid(error.to_string()))
 }
 
 #[cfg(test)]
