@@ -55,7 +55,9 @@ refuses where it would do nothing:
   the tree its main compile runs on, each component's after the component's
   own. They leave every count and the compiled function unchanged. The pass
   runs by default with 2000 ms in every mode; the variable sets another
-  allowance, and `0` turns the pass off. `wmc` looks for the simplified
+  allowance, and `0` turns the pass off. The allowance is the one for a
+  120 s time limit: a longer limit grows it by the square root of the
+  ratio (10,954 ms at 3,600 s by default), and a shorter limit or none keeps it. `wmc` looks for the simplified
   formula's clauses only when it compiles that formula, after the
   Arjun-reduced formula gives no answer. In `mc` under
   `--vtree` and on a bundle, which brings its clauses in its own files, there

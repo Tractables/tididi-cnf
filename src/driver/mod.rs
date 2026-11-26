@@ -127,7 +127,8 @@ fn parse_input(
         mode,
         settings.vtree.is_some(),
         bundle.is_some(),
-    )?;
+    )?
+    .map(|ms| crate::budget::implicates_ms(ms, limits.time_limit_ms));
 
     eprintln!(
         "[input] {} variables, {} clauses",

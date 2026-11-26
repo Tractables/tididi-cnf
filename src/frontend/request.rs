@@ -63,8 +63,9 @@ pub(crate) fn resolve_env_config() -> Result<vitri::RunConfig, Error> {
     Ok(config)
 }
 
-/// The allowance, in milliseconds, of vitri's implied-clause pass when
-/// `VITRI_IMPLICATES_MS` is unset.
+/// The allowance, in milliseconds, of vitri's implied-clause pass at a 120 s
+/// limit ([`crate::budget::implicates_ms`]) when `VITRI_IMPLICATES_MS` is
+/// unset.
 pub(crate) const DEFAULT_IMPLICATES_MS: u64 = 2_000;
 
 /// The run's allowance for vitri's implied-clause pass, `None` for no pass.

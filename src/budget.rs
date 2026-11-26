@@ -125,6 +125,22 @@ pub(crate) fn preprocess_clock(time_limit_ms: Option<u64>) -> vitri::config::Pre
     }
 }
 
+/// The time limit at which vitri's implied-clause pass gets the allowance
+/// asked for.
+const IMPLICATES_AT_MS: u64 = 120_000;
+
+/// The implied-clause pass's allowance in a run limited to `time_limit_ms`:
+/// `ms`, the allowance asked for at a 120 s limit, grown by the square root
+/// of how much longer the limit is, so a one-hour run gets about 5.5 times as
+/// much. A shorter limit, or none, keeps `ms`.
+pub(crate) fn implicates_ms(ms: u64, time_limit_ms: Option<u64>) -> u64 {
+    match time_limit_ms {
+        // The float-to-int cast saturates.
+        Some(limit) if limit > IMPLICATES_AT_MS => (ms as f64 * (limit as f64 / IMPLICATES_AT_MS as f64).sqrt()) as u64,
+        _ => ms,
+    }
+}
+
 /// The run's time-budgeted work: the time it spends building vtrees, the
 /// record's `vtree_ms`; the instructions of the vitri calls that build them,
 /// `vtree_instructions`; the instructions of every stage that stops on time or

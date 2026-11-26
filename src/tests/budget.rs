@@ -142,3 +142,15 @@ fn preprocessing_runs_on_the_work_clock_under_a_time_limit() {
     assert_eq!(preprocess_clock(Some(120_000)), PreprocessClock::Deterministic { configured_wall_ms: Some(120_000) });
     assert_eq!(preprocess_clock(None), PreprocessClock::WallClock);
 }
+
+/// The implied-clause pass keeps the allowance asked for up to a 120 s limit
+/// and grows it by the square root of a longer one.
+#[test]
+fn the_implied_clause_allowance_grows_with_the_root_of_a_limit_past_120_s() {
+    assert_eq!(implicates_ms(2_000, None), 2_000);
+    assert_eq!(implicates_ms(2_000, Some(30_000)), 2_000);
+    assert_eq!(implicates_ms(2_000, Some(120_000)), 2_000);
+    assert_eq!(implicates_ms(2_000, Some(480_000)), 4_000);
+    assert_eq!(implicates_ms(2_000, Some(3_600_000)), 10_954);
+    assert_eq!(implicates_ms(u64::MAX, Some(u64::MAX)), u64::MAX);
+}
