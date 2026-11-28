@@ -477,8 +477,10 @@ impl MinimizeGate {
     ///
     /// Only the last merge of a fold (`fold_end`) may scan content twins,
     /// except in the root's fold ([`Self::fold_at_root`]), where any merge may
-    /// when [`Self::fold_paid_for_scan`] and then [`Self::root_scan_pays`]
-    /// hold, at a full reduction of at most [`MID_FOLD_SCAN_MAX_PAIRS`] pairs,
+    /// when [`Self::root_scan_pays`] holds on its reduced result: one the
+    /// gate's own decision reduces in full is judged by that test alone,
+    /// another only when [`Self::fold_paid_for_scan`] holds first, at a full
+    /// reduction of at most [`MID_FOLD_SCAN_MAX_PAIRS`] pairs,
     /// and, outside the root's fold, at a merge that summed levels out
     /// (`summed_out`) into a reduced result of at most
     /// [`MID_FOLD_SAMPLE_MAX_NODES`] when a scan of a copy, stopped after its
@@ -514,7 +516,12 @@ impl MinimizeGate {
         self.throttle.pairs_floor = Some(self.throttle.pairs_floor.map_or(cur_pairs, |floor| floor.min(cur_pairs)));
         match action {
             MinimizeAction::Full => {
-                let probed = rescan && self.fold_at_root && !fold_end;
+                // Without the rescan this arm is the gate's own full
+                // reduction; its unreduced pair count fails the work test on
+                // a merge the fold made cheap.
+                let probed = self.fold_at_root
+                    && !fold_end
+                    && (rescan || (!self.skip_content_twins && result.has_marginal_level()));
                 let mut rescan = rescan;
                 if probed {
                     let work = eng.limits().work_units().saturating_sub(self.fold_start_work);
@@ -559,7 +566,7 @@ impl MinimizeGate {
                 }
                 let (post_nodes, post_pairs) = (result.node_count(), result.pair_count());
                 let removed = cur_nodes.saturating_sub(post_nodes) as f64;
-                if weighed && !skip {
+                if weighed && !skip && self.content_twin_schedule.last_scanned() {
                     self.costly_scan_floor = cur_nodes.saturating_mul(COSTLY_SCAN_MIN_GROWTH) / 2;
                     self.costly_scan_paid = cur_pairs.saturating_sub(post_pairs) as f64 >= cur_pairs as f64 * SCAN_MIN_PAIR_YIELD;
                 }
