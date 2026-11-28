@@ -226,6 +226,20 @@ const SCAN_SAMPLE_MIN_PAIRS: usize = 1 << 19;
 /// 1.6 G instructions, and three whose samples found none removed nothing.
 const SCAN_SAMPLE_MIN_YIELD: f64 = 0.05;
 
+/// The growth in pairs, over what the last scan on a diagram's lineage left,
+/// from which a fold's end outside the root's fold where no scan ran scans
+/// anyway. Only pairs added since that scan can be removed, and the gate's
+/// other bars read nodes, which a diagram can keep while its pairs grow: on
+/// a model counting instance the nodes stayed near 0.8 million while the
+/// pairs per node went from 22 to 90, and the declined scan at 8.1 times
+/// removed 54% of 13.4 million pairs for 40% of the run's instructions.
+/// Measured on model counting instances, scans at 2.70 and 3.06 times paid,
+/// at 2.36, 2.09 and 2.06 times they did not.
+const SCAN_GROWTH_MIN_RATIO: f64 = 2.5;
+
+/// The pairs under which [`SCAN_GROWTH_MIN_RATIO`] does not apply.
+const SCAN_GROWTH_MIN_PAIRS: usize = 1 << 17;
+
 /// What the gate decided this call. Each variant maps onto a minimize variant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum MinimizeAction {
@@ -269,6 +283,10 @@ pub(crate) struct ContractThrottle {
     /// the prune's result included; `None` before its first merge
     /// ([`PRUNE_GROWTH_TRIGGER`]).
     pairs_floor: Option<usize>,
+    /// The pairs the diagram held after the last reduction on its lineage in
+    /// which a content-twin scan ran, also when the scanned copy was
+    /// discarded; 0 before any ([`SCAN_GROWTH_MIN_RATIO`]).
+    scan_left: usize,
 }
 
 impl ContractThrottle {
@@ -490,7 +508,9 @@ impl MinimizeGate {
     /// least [`SCAN_SAMPLE_MIN_PAIRS`] samples its yield first. A scan the gate did not force on at least
     /// [`COSTLY_SCAN_MIN_PAIRS`] pairs is skipped at [`SCAN_MAX_PAIRS_PER_NODE`]
     /// unless the last one removed [`SCAN_MIN_PAIR_YIELD`] of its pairs, and
-    /// under it below [`COSTLY_SCAN_MIN_GROWTH`]. Contraction commutes with
+    /// under it below [`COSTLY_SCAN_MIN_GROWTH`]. A fold's end outside the
+    /// root's fold where no scan ran scans anyway at [`SCAN_GROWTH_MIN_RATIO`],
+    /// on its own schedule and without moving the floor. Contraction commutes with
     /// conjunction and summing out, a content-twin merge does not, so a scan
     /// inside a fold makes the fold's result depend on its batch boundaries.
     pub(crate) fn adaptive_minimize(
@@ -552,6 +572,7 @@ impl MinimizeGate {
                     };
                     eng.reduce(result, plan)?;
                 }
+                let mut scanned = !skip && self.content_twin_schedule.last_scanned();
                 if skip && summed_out && !self.skip_content_twins && !self.fold_at_root
                     && result.node_count() <= MID_FOLD_SAMPLE_MAX_NODES
                     && self.fold_paid_for_scan(eng, result)
@@ -560,11 +581,27 @@ impl MinimizeGate {
                     let schedule = &mut ContentTwinSchedule::default();
                     let plan = ContentTwinPolicy::Sampled { schedule, min_yield: MID_FOLD_SAMPLE_MIN_YIELD, min_pairs: 0 };
                     eng.reduce(&mut trial, ReductionPlan::Full(plan))?;
+                    scanned |= schedule.last_scanned();
                     if trial.node_count().saturating_mul(4) <= result.node_count() {
                         *result = trial;
                     }
                 }
+                if fold_end && !scanned && !self.skip_content_twins && !self.fold_at_root && result.has_marginal_level() {
+                    let pairs = result.pair_count();
+                    let left = self.throttle.scan_left.min(pairs);
+                    self.throttle.scan_left = left;
+                    if left > 0 && pairs >= SCAN_GROWTH_MIN_PAIRS && pairs as f64 >= SCAN_GROWTH_MIN_RATIO * left as f64 {
+                        // A schedule of its own, as the fresh policy's, so the
+                        // gate's schedule is not moved and the scan is seen.
+                        let schedule = &mut ContentTwinSchedule::default();
+                        eng.reduce(result, ReductionPlan::Full(ContentTwinPolicy::Adaptive(schedule)))?;
+                        scanned = schedule.last_scanned();
+                    }
+                }
                 let (post_nodes, post_pairs) = (result.node_count(), result.pair_count());
+                if scanned {
+                    self.throttle.scan_left = post_pairs;
+                }
                 let removed = cur_nodes.saturating_sub(post_nodes) as f64;
                 if weighed && !skip && self.content_twin_schedule.last_scanned() {
                     self.costly_scan_floor = cur_nodes.saturating_mul(COSTLY_SCAN_MIN_GROWTH) / 2;
