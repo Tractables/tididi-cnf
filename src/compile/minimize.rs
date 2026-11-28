@@ -176,7 +176,8 @@ const MID_FOLD_SAMPLE_MAX_NODES: usize = 65_536;
 /// none to 56%.
 const MID_FOLD_SAMPLE_MIN_YIELD: f64 = 0.3;
 
-/// The most doublings [`SCAN_MIN_REMOVAL_FRACTION`] applies.
+/// The most doublings [`SCAN_MIN_REMOVAL_FRACTION`] and
+/// [`SCAN_GROWTH_MIN_REMOVAL_FRACTION`] apply.
 const SCAN_MAX_BACKOFF: u32 = 16;
 
 /// The pairs from which a content-twin scan the library's schedule calls for
@@ -239,6 +240,14 @@ const SCAN_GROWTH_MIN_RATIO: f64 = 2.5;
 
 /// The pairs under which [`SCAN_GROWTH_MIN_RATIO`] does not apply.
 const SCAN_GROWTH_MIN_PAIRS: usize = 1 << 17;
+
+/// The fraction of pairs below which a scan [`SCAN_GROWTH_MIN_RATIO`] admitted
+/// doubles the ratio the next one needs; one that removes more restores it.
+/// The ratio bounds what a scan can remove only from above: on a model
+/// counting instance two such scans at 3.1 and 2.6 times removed under 1%
+/// each, for 5% of the run's instructions, while the ones that paid removed
+/// 8 to 91%.
+const SCAN_GROWTH_MIN_REMOVAL_FRACTION: f64 = 0.05;
 
 /// What the gate decided this call. Each variant maps onto a minimize variant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -430,6 +439,10 @@ pub(crate) struct MinimizeGate {
     /// How many times [`SCAN_FOLD_WORK_PER_PAIR`] is doubled: once for each
     /// forced scan in a row that removed too little.
     scan_backoff: u32,
+    /// How many times [`SCAN_GROWTH_MIN_RATIO`] is doubled: once for each
+    /// scan it admitted in a row that removed too little
+    /// ([`SCAN_GROWTH_MIN_REMOVAL_FRACTION`]).
+    growth_backoff: u32,
     /// The nodes of the last diagram of at least [`COSTLY_SCAN_MIN_PAIRS`]
     /// pairs whose unforced scan ran, times [`COSTLY_SCAN_MIN_GROWTH`] halves.
     costly_scan_floor: usize,
@@ -510,7 +523,8 @@ impl MinimizeGate {
     /// unless the last one removed [`SCAN_MIN_PAIR_YIELD`] of its pairs, and
     /// under it below [`COSTLY_SCAN_MIN_GROWTH`]. A fold's end outside the
     /// root's fold where no scan ran scans anyway at [`SCAN_GROWTH_MIN_RATIO`],
-    /// on its own schedule and without moving the floor. Contraction commutes with
+    /// on its own schedule and without moving the floor, and doubles that ratio
+    /// after a scan that removed under [`SCAN_GROWTH_MIN_REMOVAL_FRACTION`]. Contraction commutes with
     /// conjunction and summing out, a content-twin merge does not, so a scan
     /// inside a fold makes the fold's result depend on its batch boundaries.
     pub(crate) fn adaptive_minimize(
@@ -590,12 +604,17 @@ impl MinimizeGate {
                     let pairs = result.pair_count();
                     let left = self.throttle.scan_left.min(pairs);
                     self.throttle.scan_left = left;
-                    if left > 0 && pairs >= SCAN_GROWTH_MIN_PAIRS && pairs as f64 >= SCAN_GROWTH_MIN_RATIO * left as f64 {
+                    let ratio = SCAN_GROWTH_MIN_RATIO * f64::from(1u32 << self.growth_backoff);
+                    if left > 0 && pairs >= SCAN_GROWTH_MIN_PAIRS && pairs as f64 >= ratio * left as f64 {
                         // A schedule of its own, as the fresh policy's, so the
                         // gate's schedule is not moved and the scan is seen.
                         let schedule = &mut ContentTwinSchedule::default();
                         eng.reduce(result, ReductionPlan::Full(ContentTwinPolicy::Adaptive(schedule)))?;
                         scanned = schedule.last_scanned();
+                        self.growth_backoff = match (result.pair_count() as f64) > (1.0 - SCAN_GROWTH_MIN_REMOVAL_FRACTION) * pairs as f64 {
+                            true => (self.growth_backoff + 1).min(SCAN_MAX_BACKOFF),
+                            false => 0,
+                        };
                     }
                 }
                 let (post_nodes, post_pairs) = (result.node_count(), result.pair_count());
