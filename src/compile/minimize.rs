@@ -249,6 +249,32 @@ const SCAN_GROWTH_MIN_PAIRS: usize = 1 << 17;
 /// 8 to 91%.
 const SCAN_GROWTH_MIN_REMOVAL_FRACTION: f64 = 0.05;
 
+/// The pairs from which a content-twin scan the gate did not force runs only
+/// where the work left after it can pay for it ([`LATE_SCAN_WORK_PER_PAIR`]).
+/// On a model counting instance a scan of 238 million pairs cost 15 work units
+/// per pair; the estimate was measured only above this bar.
+const LATE_SCAN_MIN_PAIRS: usize = 1 << 27;
+
+/// The work units per pair of the diagram from which the work estimated to be
+/// left after a scan of at least [`LATE_SCAN_MIN_PAIRS`] pairs lets it run: the
+/// fold's work so far per clause it folded, times the clauses scoped to the
+/// node's ancestors. A diagram's scan saves only on the conjunctions still to
+/// come on its path to the root. On model counting instances, scans of 238
+/// and 306 million pairs two levels below the root, at 3.8 and 8.6, cost 3.5 G
+/// work units with 0.4 to 0.7 G of the run left after them and lost 63% and
+/// 19%; scans of 258 and 287 million pairs at 17.5 and 28 paid (skipping the
+/// first cost its run 21%).
+const LATE_SCAN_WORK_PER_PAIR: u128 = 12;
+
+/// The clause counts a fold's step gives the gate for [`LATE_SCAN_WORK_PER_PAIR`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FoldClauses {
+    /// The clauses scoped to the folding node.
+    pub(crate) own: usize,
+    /// The clauses scoped to its strict ancestors, which later folds conjoin.
+    pub(crate) ahead: usize,
+}
+
 /// What the gate decided this call. Each variant maps onto a minimize variant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum MinimizeAction {
@@ -454,6 +480,9 @@ pub(crate) struct MinimizeGate {
     /// only its own work and size: any of its merges may scan when the work
     /// since the fold's start or its last scan pays for it.
     pub(crate) fold_at_root: bool,
+    /// The clause counts of the current fold, set by the step that runs it;
+    /// `None` outside one, where [`LATE_SCAN_WORK_PER_PAIR`] does not apply.
+    pub(crate) fold_clauses: Option<FoldClauses>,
 }
 
 impl MinimizeGate {
@@ -524,7 +553,9 @@ impl MinimizeGate {
     /// under it below [`COSTLY_SCAN_MIN_GROWTH`]. A fold's end outside the
     /// root's fold where no scan ran scans anyway at [`SCAN_GROWTH_MIN_RATIO`],
     /// on its own schedule and without moving the floor, and doubles that ratio
-    /// after a scan that removed under [`SCAN_GROWTH_MIN_REMOVAL_FRACTION`]. Contraction commutes with
+    /// after a scan that removed under [`SCAN_GROWTH_MIN_REMOVAL_FRACTION`]. At
+    /// a fold's end neither runs on [`LATE_SCAN_MIN_PAIRS`] or more unless the
+    /// work left after it pays ([`LATE_SCAN_WORK_PER_PAIR`]). Contraction commutes with
     /// conjunction and summing out, a content-twin merge does not, so a scan
     /// inside a fold makes the fold's result depend on its batch boundaries.
     pub(crate) fn adaptive_minimize(
@@ -569,7 +600,8 @@ impl MinimizeGate {
                         true => !self.costly_scan_paid,
                         false => cur_nodes < self.costly_scan_floor,
                     };
-                let skip = self.skip_content_twins || low_yield || !(fold_end || rescan || small);
+                let late = fold_end && !rescan && !self.work_left_pays(eng, cur_pairs);
+                let skip = self.skip_content_twins || low_yield || late || !(fold_end || rescan || small);
                 if rescan {
                     self.content_twin_schedule = ContentTwinSchedule::default();
                 }
@@ -600,12 +632,14 @@ impl MinimizeGate {
                         *result = trial;
                     }
                 }
-                if fold_end && !scanned && !self.skip_content_twins && !self.fold_at_root && result.has_marginal_level() {
+                if fold_end && !scanned && !late && !self.skip_content_twins && !self.fold_at_root && result.has_marginal_level() {
                     let pairs = result.pair_count();
                     let left = self.throttle.scan_left.min(pairs);
                     self.throttle.scan_left = left;
                     let ratio = SCAN_GROWTH_MIN_RATIO * f64::from(1u32 << self.growth_backoff);
-                    if left > 0 && pairs >= SCAN_GROWTH_MIN_PAIRS && pairs as f64 >= ratio * left as f64 {
+                    if left > 0 && pairs >= SCAN_GROWTH_MIN_PAIRS && pairs as f64 >= ratio * left as f64
+                        && self.work_left_pays(eng, pairs)
+                    {
                         // A schedule of its own, as the fresh policy's, so the
                         // gate's schedule is not moved and the scan is seen.
                         let schedule = &mut ContentTwinSchedule::default();
@@ -706,6 +740,17 @@ impl MinimizeGate {
             >= (SCAN_FOLD_WORK_PER_PAIR << self.scan_backoff)
                 .saturating_mul(result.pair_count() as u64 + SCAN_FIXED_COST_PAIRS)
             && result.has_marginal_level()
+    }
+
+    /// Whether the work estimated to be left after a scan the gate did not
+    /// force, of a diagram of `pairs` pairs, lets it run
+    /// ([`LATE_SCAN_WORK_PER_PAIR`]).
+    fn work_left_pays(&self, eng: &Engine, pairs: usize) -> bool {
+        let Some(clauses) = self.fold_clauses else { return true };
+        let work = eng.limits().work_units().saturating_sub(self.fold_start_work);
+        pairs < LATE_SCAN_MIN_PAIRS
+            || u128::from(work) * clauses.ahead as u128
+                >= LATE_SCAN_WORK_PER_PAIR * pairs as u128 * clauses.own.max(1) as u128
     }
 
     /// Whether a scan inside the root's fold pays, after a prune and

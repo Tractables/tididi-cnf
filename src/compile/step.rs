@@ -21,7 +21,7 @@ use super::batch::batch_accumulate;
 use super::cofactor::cofactor_step;
 use super::component::CompileJob;
 use super::marginalize::{build_marginalize_targets, run_marginalize_at};
-use super::minimize::{ContractThrottle, MinimizeGate};
+use super::minimize::{ContractThrottle, FoldClauses, MinimizeGate};
 use super::schedule::VarSchedule;
 use super::scope::{ScopeGroups, group_clauses_by_scope};
 
@@ -303,6 +303,10 @@ fn fold_step(
 ) -> Result<usize, OperationError> {
     let targets = build_marginalize_targets(t, vtree, ctx, &state.forgotten);
     state.minimize.fold_at_root = t == vtree.root();
+    let ahead = std::iter::successors(vtree.node(t).parent(), |&a| vtree.node(a).parent())
+        .map(|a| ctx.clauses_at[a.idx()].len())
+        .sum::<usize>();
+    state.minimize.fold_clauses = Some(FoldClauses { own: ctx.clauses_at[t.idx()].len(), ahead });
     let throttle = lineage.map(|c| std::mem::take(&mut state.throttles[c.idx()])).unwrap_or_default();
     state.minimize.swap_throttle(throttle);
     let folded = batch_accumulate(
@@ -311,6 +315,7 @@ fn fold_step(
         state, targets,
     );
     state.minimize.fold_at_root = false;
+    state.minimize.fold_clauses = None;
     state.throttles[t.idx()] = state.minimize.swap_throttle(ContractThrottle::default());
     state.tdds[t.idx()] = folded?;
     if deadline_passed(ctx.job.deadline) { return Err(OperationError::Stopped); }
