@@ -16,6 +16,7 @@ use tididi::diagram::Tdd;
 use tididi::vtree::{Home, VarId};
 
 use crate::budget::deadline_passed;
+use super::gate_size;
 use super::marginalize::Summing;
 use super::minimize::{MinimizeGate, minimize_contract_only};
 use super::reach::ReachScratch;
@@ -164,7 +165,7 @@ pub(super) struct BatchFloor {
 /// merges dominate. Read the library's pair total so later batch decisions
 /// reuse the cached count, and implicit levels need no per-node scan.
 pub(super) fn batch_floor(acc: Option<&Tdd>) -> BatchFloor {
-    if acc.is_some_and(|a| a.pair_count() > BATCH_LARGE_ENTRY_PAIRS) {
+    if acc.is_some_and(|a| gate_size(a) > BATCH_LARGE_ENTRY_PAIRS) {
         BatchFloor { size: BATCH_LARGE_SIZE, width_limit: BATCH_LARGE_WIDTH_LIMIT }
     } else {
         BatchFloor { size: BATCH_SIZE, width_limit: BATCH_WIDTH_LIMIT }
@@ -336,7 +337,7 @@ impl<'a> BatchStop<'a> {
     /// The accumulator's pair count (0 before the first merge), cached by
     /// the diagram and shared by extension and absorption checks.
     fn acc_pairs(&self) -> usize {
-        self.acc.map_or(0, Tdd::pair_count)
+        self.acc.map_or(0, gate_size)
     }
 
     /// Build one batch by conjoining clauses one by one from
@@ -410,7 +411,7 @@ impl<'a> BatchStop<'a> {
         let may_extend = self.limit > self.floor;
         let mut reach = ReachScratch::default();
         let mut built = 0usize;
-        let mut pairs = if may_extend { local.pair_count() } else { 0 };
+        let mut pairs = if may_extend { gate_size(&local) } else { 0 };
         let mut holds_completion = self.completes(start);
         let mut i = start + 1;
         let mut batch_count = 1;
@@ -428,7 +429,7 @@ impl<'a> BatchStop<'a> {
             }
             if may_extend {
                 built += pairs;
-                pairs = local.pair_count();
+                pairs = gate_size(&local);
             }
             if self.stops_after(batch_count, width, holds_completion, built, pairs) {
                 break;
@@ -511,7 +512,7 @@ fn merge_batch_into_acc(
         None => eng.and(a, batch)?,
     };
     let (num, den) = BATCH_ABSORB_FACTOR;
-    let absorbed = acc_pairs.is_some_and(|n| result.pair_count().saturating_mul(den) <= num.saturating_mul(n));
+    let absorbed = acc_pairs.is_some_and(|n| gate_size(&result).saturating_mul(den) <= num.saturating_mul(n));
 
     state.adaptive_minimize(eng, &mut result, fold_end, marginalize_targets.is_some())?;
 

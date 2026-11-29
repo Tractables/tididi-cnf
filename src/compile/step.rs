@@ -16,7 +16,7 @@ use vitri::cnf::CnfFormula;
 
 use crate::budget::{deadline_passed, deadline_scope};
 use crate::convert::diagram_literal;
-use super::{Compiled, GiveUp};
+use super::{Compiled, GiveUp, gate_size};
 use super::batch::batch_accumulate;
 use super::cofactor::cofactor_step;
 use super::component::CompileJob;
@@ -319,7 +319,7 @@ fn fold_step(
     state.throttles[t.idx()] = state.minimize.swap_throttle(ContractThrottle::default());
     state.tdds[t.idx()] = folded?;
     if deadline_passed(ctx.job.deadline) { return Err(OperationError::Stopped); }
-    Ok(state.tdds[t.idx()].as_ref().map_or(0, Tdd::pair_count))
+    Ok(state.tdds[t.idx()].as_ref().map_or(0, gate_size))
 }
 
 /// Process a single internal vtree node: the cofactor step when the node

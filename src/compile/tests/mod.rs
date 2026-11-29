@@ -411,3 +411,25 @@ fn a_give_up_reads_as_a_run_without_an_answer() {
         assert!(matches!(&error, Error::Incomplete(message) if message.starts_with("no answer: ")), "{error:?}");
     }
 }
+
+/// A diagram with table levels measures its table words in the gates' size:
+/// its pairs alone stop at the table root.
+#[test]
+fn gate_size_counts_table_words() {
+    let eng = Engine::new();
+    let _tables = eng.limits().scope(
+        tididi::limits::LimitConfig::none().with_table_regions(Some(tididi::limits::TableRegions::DEFAULT)),
+    );
+    let n = 24i32;
+    let home = Home::counted(Vtree::linear(n as u32)).unwrap();
+    let ys: Vec<i32> = (1..=n - 2).collect();
+    let mut t = eng.clause(&home, [n, -n]).unwrap();
+    for w in ys.windows(2) {
+        t = eng.and(&t, eng.clause(&home, [n, w[0], -w[1]]).unwrap()).unwrap();
+        t = eng.and(&t, eng.clause(&home, [n - 1, -w[0], w[1]]).unwrap()).unwrap();
+    }
+    eng.marginalize(&mut t, |v| v.0 <= (n - 2) as u32).unwrap();
+    eng.reduce(&mut t, tididi::reduce::ReductionPlan::default()).unwrap();
+    assert!(t.table_words() > 0, "no table formed");
+    assert_eq!(gate_size(&t), t.pair_count() + t.table_words());
+}

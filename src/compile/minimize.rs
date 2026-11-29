@@ -11,6 +11,8 @@ use tididi::diagram::Tdd;
 use tididi::limits::LimitConfig;
 use tididi::reduce::{ContentTwinPolicy, ContentTwinSchedule, ReductionPlan};
 
+use super::gate_size;
+
 /// The full reduction, scanning content twins on `probe`'s schedule, or on
 /// every call without one; a cofactor's compile skips the scan
 /// (`skip_content_twins`, see [`CompileRun::cofactor`](super::CompileRun::cofactor)).
@@ -499,7 +501,7 @@ pub(crate) struct MinimizeGate {
 impl MinimizeGate {
     /// The gate's decision; [`MinimizeAction`] says when each is taken.
     ///
-    /// `pre_nodes` and `pre_pairs` are `node_count()` and `pair_count()`
+    /// `pre_nodes` and `pre_pairs` are `node_count()` and [`gate_size`]
     /// before this minimize; `unnamed` the diagram's unnamed nodes where read
     /// ([`UNNAMED_PRUNE_FRACTION`]).
     fn decide(&self, pre_nodes: usize, pre_pairs: usize, unnamed: Option<usize>) -> MinimizeAction {
@@ -573,7 +575,7 @@ impl MinimizeGate {
         &mut self, eng: &Engine, result: &mut Tdd, fold_end: bool, summed_out: bool,
     ) -> Result<(), OperationError> {
         let cur_nodes = result.node_count();
-        let cur_pairs = result.pair_count();
+        let cur_pairs = gate_size(result);
 
         let rescan = (fold_end || self.fold_at_root) && !self.skip_content_twins && self.fold_paid_for_scan(eng, result);
         // A rescan reads no unnamed count: its own decision only says whether
@@ -602,7 +604,7 @@ impl MinimizeGate {
                 if probed {
                     let work = self.root_scan_work(eng.limits().work_units());
                     eng.reduce(result, full_reduction(true, None))?;
-                    rescan = self.root_scan_pays(work, cur_pairs, result.pair_count());
+                    rescan = self.root_scan_pays(work, cur_pairs, gate_size(result));
                 }
                 let small = cur_pairs <= MID_FOLD_SCAN_MAX_PAIRS;
                 let weighed = !rescan && cur_pairs >= COSTLY_SCAN_MIN_PAIRS;
@@ -644,7 +646,7 @@ impl MinimizeGate {
                     }
                 }
                 if fold_end && !scanned && !late && !self.skip_content_twins && !self.fold_at_root && result.has_marginal_level() {
-                    let pairs = result.pair_count();
+                    let pairs = gate_size(result);
                     let left = self.throttle.scan_left.min(pairs);
                     self.throttle.scan_left = left;
                     let ratio = SCAN_GROWTH_MIN_RATIO * f64::from(1u32 << self.growth_backoff);
@@ -656,13 +658,13 @@ impl MinimizeGate {
                         let schedule = &mut ContentTwinSchedule::default();
                         eng.reduce(result, ReductionPlan::Full(ContentTwinPolicy::Adaptive(schedule)))?;
                         scanned = schedule.last_scanned();
-                        self.growth_backoff = match (result.pair_count() as f64) > (1.0 - SCAN_GROWTH_MIN_REMOVAL_FRACTION) * pairs as f64 {
+                        self.growth_backoff = match (gate_size(result) as f64) > (1.0 - SCAN_GROWTH_MIN_REMOVAL_FRACTION) * pairs as f64 {
                             true => (self.growth_backoff + 1).min(SCAN_MAX_BACKOFF),
                             false => 0,
                         };
                     }
                 }
-                let (post_nodes, post_pairs) = (result.node_count(), result.pair_count());
+                let (post_nodes, post_pairs) = (result.node_count(), gate_size(result));
                 if scanned {
                     self.throttle.scan_left = post_pairs;
                 }
@@ -693,11 +695,11 @@ impl MinimizeGate {
             }
             MinimizeAction::ContractOnly => {
                 self.run_contract_and_record(eng, result, cur_nodes)?;
-                self.record_threshold(result.pair_count());
+                self.record_threshold(gate_size(result));
             }
             MinimizeAction::PruneOnly => {
                 minimize_prune_only(eng, result)?;
-                self.record_prune(result.pair_count());
+                self.record_prune(gate_size(result));
                 // The throttle is not rearmed: a prune alone removes dead
                 // nodes, not twins, so the removal fractions still hold.
             }
@@ -713,7 +715,7 @@ impl MinimizeGate {
                     self.run_contract_and_record(eng, result, cur_nodes)?;
                 } else if !self.throttle.warm
                     && (if self.throttle.recorded_nodes > 0 { &self.throttle } else { &self.shared }).outgrown(cur_nodes)
-                    && result.pair_count() <= SHARED_GROWTH_MAX_PAIRS
+                    && gate_size(result) <= SHARED_GROWTH_MAX_PAIRS
                 {
                     // Recorded in the shared ring only: samples in the
                     // diagram's own ring warm it, and its own growth bound
@@ -763,7 +765,7 @@ impl MinimizeGate {
         // one all of them when there is none; the work test fails on most folds.
         eng.limits().work_units().saturating_sub(self.fold_start_work)
             >= (SCAN_FOLD_WORK_PER_PAIR << self.scan_backoff)
-                .saturating_mul(result.pair_count() as u64 + SCAN_FIXED_COST_PAIRS)
+                .saturating_mul(gate_size(result) as u64 + SCAN_FIXED_COST_PAIRS)
             && result.has_marginal_level()
     }
 

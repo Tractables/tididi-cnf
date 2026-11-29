@@ -177,6 +177,13 @@ pub(crate) fn reported<T>(result: Result<T, GiveUp>) -> Result<T, GiveUp> {
     result
 }
 
+/// The size every compile gate reads: pairs plus table words. A table level
+/// (`--table-cap`) holds no pairs at its root or under it, so pairs alone
+/// would measure a smaller diagram than the same run without tables.
+pub(crate) fn gate_size(tdd: &Tdd) -> usize {
+    tdd.pair_count() + tdd.table_words()
+}
+
 impl std::fmt::Display for GiveUp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

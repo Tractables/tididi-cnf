@@ -51,6 +51,7 @@ use tididi::{Engine, Literal, OperationError};
 
 use crate::budget::deadline_passed;
 use super::batch::{batch_accumulate, batch_floor};
+use super::gate_size;
 use super::marginalize::marginalize_scheduled_at;
 use super::minimize::ContractThrottle;
 use super::step::{DiagramClauses, PassState, StepContext};
@@ -267,7 +268,7 @@ fn run_cofactor(
     };
     state.minimize.adaptive_minimize(eng, &mut joined, true, false)?;
     marginalize_scheduled_at(eng, &mut joined, t, vtree, ctx, &state.forgotten)?;
-    let pairs = joined.pair_count();
+    let pairs = gate_size(&joined);
     state.tdds[t.idx()] = Some(joined);
     state.throttles[t.idx()] = state.minimize.swap_throttle(ContractThrottle::default());
     if deadline_passed(ctx.job.deadline) {
