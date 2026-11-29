@@ -249,22 +249,28 @@ const SCAN_GROWTH_MIN_PAIRS: usize = 1 << 17;
 /// 8 to 91%.
 const SCAN_GROWTH_MIN_REMOVAL_FRACTION: f64 = 0.05;
 
-/// The pairs from which a content-twin scan the gate did not force runs only
-/// where the work left after it can pay for it ([`LATE_SCAN_WORK_PER_PAIR`]).
-/// On a model counting instance a scan of 238 million pairs cost 15 work units
-/// per pair; the estimate was measured only above this bar.
+/// The work units per pair of the diagram from which the work estimated to be
+/// left after a scan the gate did not force, of at least
+/// [`COSTLY_SCAN_MIN_PAIRS`] pairs, lets it run: the fold's work so far per
+/// clause it folded, times the clauses scoped to the node's ancestors. A
+/// diagram's scan saves only on the conjunctions still to come on its path to
+/// the root. On model counting instances, scans of 44 and 238 million pairs
+/// at 2.3 and 3.8, with under a fifth of their own cost left in the run after
+/// them, lost 29% and 63%, while scans of 10 to 122 million pairs at 7.3 to
+/// 25 paid or moved their run under 2%. From [`LATE_SCAN_MIN_PAIRS`] the bar
+/// is [`LATE_SCAN_WORK_PER_PAIR_LARGE`].
+const LATE_SCAN_WORK_PER_PAIR: u128 = 5;
+
+/// The pairs from which [`LATE_SCAN_WORK_PER_PAIR_LARGE`] applies.
 const LATE_SCAN_MIN_PAIRS: usize = 1 << 27;
 
-/// The work units per pair of the diagram from which the work estimated to be
-/// left after a scan of at least [`LATE_SCAN_MIN_PAIRS`] pairs lets it run: the
-/// fold's work so far per clause it folded, times the clauses scoped to the
-/// node's ancestors. A diagram's scan saves only on the conjunctions still to
-/// come on its path to the root. On model counting instances, scans of 238
-/// and 306 million pairs two levels below the root, at 3.8 and 8.6, cost 3.5 G
-/// work units with 0.4 to 0.7 G of the run left after them and lost 63% and
-/// 19%; scans of 258 and 287 million pairs at 17.5 and 28 paid (skipping the
-/// first cost its run 21%).
-const LATE_SCAN_WORK_PER_PAIR: u128 = 12;
+/// [`LATE_SCAN_WORK_PER_PAIR`] for a diagram of at least
+/// [`LATE_SCAN_MIN_PAIRS`] pairs, where a scan that does not pay costs tens of
+/// G instructions. Scans of 160, 238 and 306 million pairs at 6.4, 3.8 and 8.6
+/// lost (the run with the first two scanned took 1.9 times the one with
+/// neither); scans of 258 and 287 million pairs at 17.5 and 28 paid
+/// (skipping the first cost its run 21%).
+const LATE_SCAN_WORK_PER_PAIR_LARGE: u128 = 12;
 
 /// The clause counts a fold's step gives the gate for [`LATE_SCAN_WORK_PER_PAIR`].
 #[derive(Clone, Copy, Debug)]
@@ -554,8 +560,8 @@ impl MinimizeGate {
     /// root's fold where no scan ran scans anyway at [`SCAN_GROWTH_MIN_RATIO`],
     /// on its own schedule and without moving the floor, and doubles that ratio
     /// after a scan that removed under [`SCAN_GROWTH_MIN_REMOVAL_FRACTION`]. At
-    /// a fold's end neither runs on [`LATE_SCAN_MIN_PAIRS`] or more unless the
-    /// work left after it pays ([`LATE_SCAN_WORK_PER_PAIR`]). Contraction commutes with
+    /// a fold's end neither runs on [`COSTLY_SCAN_MIN_PAIRS`] or more unless
+    /// the work left after it pays ([`LATE_SCAN_WORK_PER_PAIR`]). Contraction commutes with
     /// conjunction and summing out, a content-twin merge does not, so a scan
     /// inside a fold makes the fold's result depend on its batch boundaries.
     pub(crate) fn adaptive_minimize(
@@ -748,9 +754,9 @@ impl MinimizeGate {
     fn work_left_pays(&self, eng: &Engine, pairs: usize) -> bool {
         let Some(clauses) = self.fold_clauses else { return true };
         let work = eng.limits().work_units().saturating_sub(self.fold_start_work);
-        pairs < LATE_SCAN_MIN_PAIRS
-            || u128::from(work) * clauses.ahead as u128
-                >= LATE_SCAN_WORK_PER_PAIR * pairs as u128 * clauses.own.max(1) as u128
+        let bar = if pairs >= LATE_SCAN_MIN_PAIRS { LATE_SCAN_WORK_PER_PAIR_LARGE } else { LATE_SCAN_WORK_PER_PAIR };
+        pairs < COSTLY_SCAN_MIN_PAIRS
+            || u128::from(work) * clauses.ahead as u128 >= bar * pairs as u128 * clauses.own.max(1) as u128
     }
 
     /// Whether a scan inside the root's fold pays, after a prune and
