@@ -4,7 +4,7 @@
 //! them, and how many depends on the library version. The batch stop's width
 //! cap reads its width here, so that number moves no width stop.
 
-use tididi::diagram::{ChildDecoder, ChildRef, EncodedChildRef, NodeIdx, Tdd, ValueRef, ZERO};
+use tididi::diagram::{ChildDecoder, ChildRef, EncodedChildRef, NodeIdx, Tdd, TddLevel, ValueRef, ZERO};
 use tididi::vtree::VtreeIdx;
 
 /// Mark rows reused across calls of [`ReachScratch::reached_width`]: one flat
@@ -32,7 +32,7 @@ impl ReachScratch {
         let mut total = 0;
         for &t in &self.order {
             self.offset[t.idx()] = total;
-            total += tdd.level(t).slot_count();
+            total += tdd.reference_slot_count(t);
         }
         self.marks.clear();
         self.marks.resize(total, false);
@@ -45,13 +45,17 @@ impl ReachScratch {
         let mut width = 0;
         for &t in &self.order {
             let base = self.offset[t.idx()];
-            let level = tdd.level(t);
+            // A table level holds no nodes to walk.
+            let Ok(level) = tdd.level(t) else {
+                continue;
+            };
             if level.is_marginal() {
                 width = width.max(self.marks[base..base + level.slot_count()].iter().filter(|&&r| r).count());
                 continue;
             }
             let (left, right) = vtree.children(t);
-            let sides = [(left, tdd.level(left).child_decoder()), (right, tdd.level(right).child_decoder())];
+            let decoder = |c| tdd.level(c).map_or(ChildDecoder::structural(), TddLevel::child_decoder);
+            let sides = [(left, decoder(left)), (right, decoder(right))];
             let mut here = 0;
             for i in 0..level.nodes().len() {
                 if !self.marks[base + i] {
