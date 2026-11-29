@@ -85,3 +85,22 @@ fn the_pairs_floor_is_the_fewest_a_diagram_held() {
     g.adaptive_minimize(&eng, &mut f, false, false).unwrap();
     assert_eq!(g.throttle.pairs_floor, Some(now));
 }
+
+/// 2022_070's root fold: a scan left a merge so cheap that its own work
+/// (2,075,290 units) refused the next scan, of 1,087,383 pairs reduced to
+/// 139,258, and the fold's following merge grew to 20.8 million pairs. The
+/// work since the scan before (4,855,822) pays for it.
+#[test]
+fn the_root_fold_weighs_the_work_since_the_scan_before_the_last() {
+    let (before, after) = (1_087_383, 139_258);
+    let mut g = MinimizeGate { fold_start_work: 1_000, scan_before_work: 1_000, ..MinimizeGate::default() };
+    assert_eq!(g.root_scan_work(5_000), 4_000);
+    g.note_scan(1_000 + 4_855_822 - 2_075_290);
+    assert_eq!((g.scan_before_work, g.fold_start_work), (1_000, 2_781_532));
+    let now = 1_000 + 4_855_822;
+    assert_eq!(g.root_scan_work(now), 4_855_822);
+    assert!(!g.root_scan_pays(now - g.fold_start_work, before, after));
+    assert!(g.root_scan_pays(g.root_scan_work(now), before, after));
+    g.note_scan(now);
+    assert_eq!(g.root_scan_work(now + 10), 2_075_300);
+}

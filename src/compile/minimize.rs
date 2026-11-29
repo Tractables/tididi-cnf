@@ -466,8 +466,13 @@ pub(crate) struct MinimizeGate {
     /// cofactor's compile and a pass that sums nothing out do.
     pub(crate) skip_content_twins: bool,
     /// The engine's work clock when the current fold started
-    /// ([`Self::start_fold`]).
+    /// ([`Self::start_fold`]), or when its last forced scan ended.
     fold_start_work: u64,
+    /// What `fold_start_work` held before the last forced scan reset it.
+    /// [`Self::root_scan_pays`] reads the work since then: a scan makes the
+    /// fold's next merge cheap, so the work since that scan alone would
+    /// refuse the next one however much the fold's later merges cost.
+    scan_before_work: u64,
     /// How many times [`SCAN_FOLD_WORK_PER_PAIR`] is doubled: once for each
     /// forced scan in a row that removed too little.
     scan_backoff: u32,
@@ -595,7 +600,7 @@ impl MinimizeGate {
                     && (rescan || (!self.skip_content_twins && result.has_marginal_level()));
                 let mut rescan = rescan;
                 if probed {
-                    let work = eng.limits().work_units().saturating_sub(self.fold_start_work);
+                    let work = self.root_scan_work(eng.limits().work_units());
                     eng.reduce(result, full_reduction(true, None))?;
                     rescan = self.root_scan_pays(work, cur_pairs, result.pair_count());
                 }
@@ -667,7 +672,7 @@ impl MinimizeGate {
                     self.costly_scan_paid = cur_pairs.saturating_sub(post_pairs) as f64 >= cur_pairs as f64 * SCAN_MIN_PAIR_YIELD;
                 }
                 if rescan {
-                    self.fold_start_work = eng.limits().work_units();
+                    self.note_scan(eng.limits().work_units());
                     self.scan_backoff = if removed < cur_nodes as f64 * SCAN_MIN_REMOVAL_FRACTION {
                         (self.scan_backoff + 1).min(SCAN_MAX_BACKOFF)
                     } else {
@@ -729,6 +734,20 @@ impl MinimizeGate {
     /// Mark the start of a fold for [`Self::fold_paid_for_scan`].
     pub(crate) fn start_fold(&mut self, eng: &Engine) {
         self.fold_start_work = eng.limits().work_units();
+        self.scan_before_work = self.fold_start_work;
+    }
+
+    /// Move the fold's work anchors to `now`, the work clock after a forced
+    /// scan.
+    fn note_scan(&mut self, now: u64) {
+        self.scan_before_work = self.fold_start_work;
+        self.fold_start_work = now;
+    }
+
+    /// The work [`Self::root_scan_pays`] weighs at work clock `now`: the
+    /// fold's since its scan before the last.
+    fn root_scan_work(&self, now: u64) -> u64 {
+        now.saturating_sub(self.scan_before_work)
     }
 
     /// Whether the fold ending in `result` spent enough work per pair of it,
@@ -763,8 +782,9 @@ impl MinimizeGate {
     /// contraction took a merge's result from `before` pairs to `after`. No
     /// later fold reads the root's diagram, so the scan saves only on the
     /// fold's later conjunctions. Taking the share of pairs the contraction
-    /// removed as the share the scan would remove, and the fold's work so far
-    /// (`work`) as what its later conjunctions do, the saving must cover what
+    /// removed as the share the scan would remove, and the fold's work since
+    /// its scan before the last (`work`) as what its later conjunctions do,
+    /// the saving must cover what
     /// [`Self::fold_paid_for_scan`] charges for a scan of `after` pairs.
     fn root_scan_pays(&self, work: u64, before: usize, after: usize) -> bool {
         let removed = before.saturating_sub(after) as u128;
