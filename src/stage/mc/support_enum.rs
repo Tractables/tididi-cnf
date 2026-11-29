@@ -73,7 +73,7 @@ const MAX_SUPPORT: usize = crate::enumeration::MAX_ENUM_SHOW;
 /// a higher cap is enumeration wall the cascade would otherwise spend
 /// Shannon-splitting a formula that already blew up. Either cap (models or wall)
 /// simply yields `None` and falls through — never a wrong answer.
-const MODEL_CAP: u64 = 2_000_000;
+pub(super) const MODEL_CAP: u64 = 2_000_000;
 
 /// Below this much enumeration wall the stage declines: a projected-AllSAT
 /// enumeration over a several-hundred-variable support runs into six-figure model

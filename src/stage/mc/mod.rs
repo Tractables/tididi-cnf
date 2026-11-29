@@ -1,6 +1,7 @@
 //! The model count, on its three routes: the cascade from Arjun's reduction
 //! to a count, the streaming compile under an explicit `--vtree`, and the
-//! compile of a vitri bundle on its vtree.
+//! compile of a vitri bundle on its vtree. Before the cascade,
+//! `enumerate_first` tries to count the input by enumerating its models.
 //!
 //! `count_mc` is the cascade — vitri's MC frontend, the full-resolve
 //! short-circuit, then the primary compile and what follows it — and
@@ -32,6 +33,7 @@ use support_enum::{reduce_for_support, support_enum_stage};
 
 mod attempt;
 mod cascade;
+mod enumerate_first;
 mod recovery;
 mod support_enum;
 mod windows;
@@ -253,11 +255,27 @@ fn reduction(outcome: Option<&vitri::bundle::StageOutcome>) -> Option<Reduction>
     }
 }
 
-/// The cascade's driver entry: count through [`count_mc`] and hand back what
-/// it answered.
+/// The cascade's driver entry: count by enumeration, or else through
+/// [`count_mc`], and hand back what answered.
 /// The compile clock starts here, so `compile_ms` leaves out the
 /// preprocessing and Arjun that [`count_mc`] runs first.
 pub(crate) fn run_mc_count(run: &Run<'_>, formula: &CnfFormula) -> Result<McAnswer, crate::Error> {
+    let started = std::time::Instant::now();
+    if let Some(count) = enumerate_first::enumerate_first(run, formula) {
+        return Ok(McAnswer {
+            count,
+            peak_pairs: 0,
+            preprocessing: PreprocessReport::default(),
+            compile_ms: started.elapsed().as_millis(),
+            vtrees: None,
+            attribution: Attribution {
+                answered_by: AnsweredBy::Enumeration,
+                reduction: None,
+                arjun_ms: None,
+                cascade_ms: None,
+            },
+        });
+    }
     eprintln!("[mc] preprocessing: start");
     let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
     // The stage that gave up has already said so on stderr, and there is no
@@ -297,7 +315,10 @@ fn answered_vtree(run: &Run<'_>, answered_by: AnsweredBy, first: Option<String>)
         AnsweredBy::Compile => first,
         AnsweredBy::BisectRetry | AnsweredBy::NoSbvaRetry => Some(RETRY_VTREE_SPEC.to_owned()),
         AnsweredBy::UnreducedRetry | AnsweredBy::MonotoneReduction => run.config.portfolio_history.last_winning_spec(),
-        AnsweredBy::Preprocessing | AnsweredBy::SupportEnumeration | AnsweredBy::ShannonSplit => None,
+        AnsweredBy::Preprocessing
+        | AnsweredBy::Enumeration
+        | AnsweredBy::SupportEnumeration
+        | AnsweredBy::ShannonSplit => None,
     }
 }
 

@@ -38,6 +38,8 @@ pub(crate) enum AnsweredBy {
     /// Preprocessing settled the count, so nothing was compiled: the formula
     /// was refuted, or no variable was left and the count is the lift.
     Preprocessing,
+    /// The first stage, which counts the input by enumerating its models.
+    Enumeration,
     /// Support enumeration, the fallback that counts the Arjun-reduced formula
     /// by enumerating assignments to its independent support.
     SupportEnumeration,
@@ -63,6 +65,7 @@ impl AnsweredBy {
         match self {
             AnsweredBy::Compile => "compile",
             AnsweredBy::Preprocessing => "preprocessing",
+            AnsweredBy::Enumeration => "enumeration",
             AnsweredBy::SupportEnumeration => "support-enumeration",
             AnsweredBy::NoSbvaRetry => "no-sbva-retry",
             AnsweredBy::UnreducedRetry => "unreduced-retry",
@@ -416,7 +419,7 @@ fn record_integer(
 /// What preprocessing did, in the four numbers the result record keeps. The
 /// modes carry them and read none of them: they travel from the frontend that
 /// measured them to the record.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct PreprocessReport {
     pub(crate) preprocess_ms: u64,
     pub(crate) backbone_ms: u64,
