@@ -224,12 +224,10 @@ fn solve_on(
             "c tables roots {} tabulated_pairs {} tabulated_words {} expansions {} expanded_words {} \
              for_operand {} for_sum {} carried {} routed {} folded {} folded_inside {} \
              root_nodes {} root_slots {} reexpanded_pairs {} \
-             route_held {} route_held_words {} route_region_words {} route_wide_words {} route_out_words {} \
              table_conjunctions {} tabulation_ins {} expansion_ins {} conjunction_ins {} clock_fails {}",
             t.roots, t.tabulated_pairs, t.tabulated_words, t.expansions, t.expanded_words,
             t.expanded_for_operand, t.expanded_for_sum, t.carried, t.routed, t.folded, t.folded_inside,
             t.root_nodes, t.root_slots, t.reexpanded_pairs,
-            t.route_held, t.route_held_words, t.route_region_words, t.route_wide_words, t.route_out_words,
             t.table_conjunctions, t.tabulation_ticks, t.expansion_ticks, t.conjunction_ticks,
             crate::budget::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
         );
@@ -238,9 +236,9 @@ fn solve_on(
     if m.passes > 0 {
         eprintln!(
             "c fmerge passes {} roots {} keyed_pairs {} nodes {} classes {} overflow_roots {} overflow_pairs {} \
-             zero_roots {} zero_pairs {} instructions {} clock_fails {}",
+             zero_roots {} zero_pairs {} refused_roots {} instructions {} clock_fails {}",
             m.passes, m.roots, m.keyed_pairs, m.nodes, m.classes, m.overflow_roots, m.overflow_pairs,
-            m.zero_roots, m.zero_pairs, m.ticks, crate::budget::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
+            m.zero_roots, m.zero_pairs, m.refused_roots, m.ticks, crate::budget::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
         );
     }
     match verdict {

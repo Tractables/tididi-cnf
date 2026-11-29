@@ -433,3 +433,16 @@ fn gate_size_counts_table_words() {
     assert!(t.table_words() > 0, "no table formed");
     assert_eq!(gate_size(&t), t.pair_count() + t.table_words());
 }
+
+/// The refusals the library names for table levels, the function merge and
+/// coefficients past copies give the compile up instead of panicking.
+#[test]
+fn table_and_merge_refusals_give_up() {
+    use tididi::OperationError;
+    let eng = tididi::Engine::new();
+    for e in [OperationError::TablesUnsupported, OperationError::FunctionMergeUnsupported] {
+        assert!(matches!(super::GiveUp::from_operation(&eng, e), super::GiveUp::Invalid(_)));
+    }
+    let e = super::GiveUp::from_operation(&eng, OperationError::WideCoefficient);
+    assert!(matches!(e, super::GiveUp::Refused { limit: OperationError::WideCoefficient, .. }));
+}

@@ -134,11 +134,14 @@ impl GiveUp {
     /// On any other error: invalid operands are a compiler bug, not a stop.
     pub(crate) fn from_operation(eng: &Engine, e: OperationError) -> Self {
         match e {
-            OperationError::OverBudget | OperationError::OutputCap => {
+            OperationError::OverBudget | OperationError::OutputCap | OperationError::WideCoefficient => {
                 GiveUp::Refused { limit: e, refused_bytes: eng.limits().meters().refused_reserve_bytes }
             }
             OperationError::Stopped => GiveUp::Stopped,
-            OperationError::TableLevel(_) | OperationError::MarginalLevel(_) => GiveUp::Invalid(e.to_string()),
+            OperationError::TableLevel(_)
+            | OperationError::MarginalLevel(_)
+            | OperationError::TablesUnsupported
+            | OperationError::FunctionMergeUnsupported => GiveUp::Invalid(e.to_string()),
             other => panic!("compiler produced invalid operands: {other}"),
         }
     }
