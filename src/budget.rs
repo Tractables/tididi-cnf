@@ -373,6 +373,16 @@ mod counter {
             let [count, enabled, running] = value;
             (n == 24 && enabled == running).then_some(count)
         }
+
+        /// The count so far, scaled by enabled over running time when the
+        /// counter was multiplexed; `None` when the read fails.
+        pub(super) fn read_scaled(&self) -> Option<u64> {
+            let mut value = [0u64; 3];
+            // SAFETY: reads at most the 24 bytes `value` holds.
+            let n = unsafe { libc::read(self.0.as_raw_fd(), value.as_mut_ptr().cast(), 24) };
+            let [count, enabled, running] = value;
+            (n == 24 && running > 0).then(|| (u128::from(count) * u128::from(enabled) / u128::from(running)) as u64)
+        }
     }
 }
 
@@ -389,7 +399,24 @@ mod counter {
         pub(super) fn read(&self) -> Option<u64> {
             None
         }
+
+        pub(super) fn read_scaled(&self) -> Option<u64> {
+            None
+        }
     }
+}
+
+/// Reads of [`instructions_now`] that failed.
+pub(crate) static CLOCK_FAILS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The thread's user-mode instructions so far, 0 where no counter opens:
+/// the library's table clock and merge clock.
+pub(crate) fn instructions_now() -> u64 {
+    thread_local! { static COUNTER: Option<counter::Counter> = counter::Counter::open(); }
+    COUNTER.with(|c| c.as_ref().and_then(counter::Counter::read_scaled)).unwrap_or_else(|| {
+        CLOCK_FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        0
+    })
 }
 
 /// The clock behind the record's `compile_ms`, on every route.

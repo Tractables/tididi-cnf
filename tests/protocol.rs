@@ -39,7 +39,7 @@ fn regenerate() -> String {
 
 /// Replace the wall-clock carriers in one line of output, and only those.
 ///
-/// Three things in this output move from run to run; everything else —
+/// Three things in a line move from run to run; everything else —
 /// counts, sizes, stage and candidate names, probe and node tallies,
 /// preprocessing shapes — is compared literally.
 ///
@@ -49,6 +49,8 @@ fn regenerate() -> String {
 /// 3. The `--stats` fields in [`BUDGETED_KEYS`]: they are dropped, because
 ///    they move with the time the budgeted stages got, and the counts are
 ///    absent where the kernel refuses the counter.
+///
+/// [`normalize`] also drops the table and merge counter lines.
 fn blank_durations(line: &str) -> String {
     let dropped = BUDGETED_KEYS.iter().fold(line.to_string(), |line, key| drop_key(&line, key));
     blank_prose_durations(&blank_stat_fields(&dropped))
@@ -176,7 +178,13 @@ fn scan_number(bytes: &[u8], start: usize) -> usize {
 }
 
 fn normalize(text: &str) -> String {
-    text.lines().map(|line| format!("{}\n", blank_durations(line))).collect()
+    text.lines().filter(|line| !is_clock_counters(line)).map(|line| format!("{}\n", blank_durations(line))).collect()
+}
+
+/// The `c tables` and `c fmerge` lines: they carry the library's table and
+/// merge clocks, which read the instruction counter.
+fn is_clock_counters(line: &str) -> bool {
+    line.starts_with("c tables ") || line.starts_with("c fmerge ")
 }
 
 fn expected_path(row: &str) -> PathBuf {

@@ -138,6 +138,7 @@ impl GiveUp {
                 GiveUp::Refused { limit: e, refused_bytes: eng.limits().meters().refused_reserve_bytes }
             }
             OperationError::Stopped => GiveUp::Stopped,
+            OperationError::TableLevel(_) | OperationError::MarginalLevel(_) => GiveUp::Invalid(e.to_string()),
             other => panic!("compiler produced invalid operands: {other}"),
         }
     }

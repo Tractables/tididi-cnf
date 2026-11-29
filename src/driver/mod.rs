@@ -183,6 +183,15 @@ fn solve_on(
     // Start the clock, read the instance, resolve the mode.
     let Parsed { formula, meta, record, mut config, program_deadline } =
         parse_input(input, mode_flag, limits, settings, vitri).map_err(unrecorded)?;
+    // The library leaves both off by default; on model counting they measured
+    // faster together.
+    let _counting = eng.limits().edit(|s| {
+        let s = s.with_table_clock(Some(crate::budget::instructions_now)).with_merge_clock(Some(crate::budget::instructions_now));
+        match config.mode {
+            Mode::Mc => s.with_table_regions(Some(tididi::limits::TableRegions::DEFAULT)).with_function_merge(true),
+            _ => s,
+        }
+    });
 
     // The last point before the mode dispatch, so the record opens knowing the
     // mode and the resolved vtree construction and every mode fills the same
@@ -209,6 +218,31 @@ fn solve_on(
         dispatch_mode(&run, &mut stats, formula, &meta, record.as_ref())
     });
     crate::output::close_record(&mut stats, &verdict, &config.vtree_time, started_on.into_inner());
+    let t = eng.limits().table_stats();
+    if t.roots > 0 {
+        eprintln!(
+            "c tables roots {} tabulated_pairs {} tabulated_words {} expansions {} expanded_words {} \
+             for_operand {} for_sum {} carried {} routed {} folded {} folded_inside {} \
+             root_nodes {} root_slots {} reexpanded_pairs {} \
+             route_held {} route_held_words {} route_region_words {} route_wide_words {} route_out_words {} \
+             table_conjunctions {} tabulation_ins {} expansion_ins {} conjunction_ins {} clock_fails {}",
+            t.roots, t.tabulated_pairs, t.tabulated_words, t.expansions, t.expanded_words,
+            t.expanded_for_operand, t.expanded_for_sum, t.carried, t.routed, t.folded, t.folded_inside,
+            t.root_nodes, t.root_slots, t.reexpanded_pairs,
+            t.route_held, t.route_held_words, t.route_region_words, t.route_wide_words, t.route_out_words,
+            t.table_conjunctions, t.tabulation_ticks, t.expansion_ticks, t.conjunction_ticks,
+            crate::budget::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
+    let m = eng.limits().function_merge_stats();
+    if m.passes > 0 {
+        eprintln!(
+            "c fmerge passes {} roots {} keyed_pairs {} nodes {} classes {} overflow_roots {} overflow_pairs {} \
+             zero_roots {} zero_pairs {} instructions {} clock_fails {}",
+            m.passes, m.roots, m.keyed_pairs, m.nodes, m.classes, m.overflow_roots, m.overflow_pairs,
+            m.zero_roots, m.zero_pairs, m.ticks, crate::budget::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
     match verdict {
         Ok(Verdict { satisfiable, count, diagram }) => {
             Ok(Answer { mode: config.mode, satisfiable, count, diagram, stats })
