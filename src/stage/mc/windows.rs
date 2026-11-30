@@ -72,7 +72,9 @@ pub(super) const UNREDUCED_RETRY_RESERVE: Duration = Duration::from_millis(250_0
 /// armed (long window). The window is then what is left when the stage is
 /// entered, less what Shannon split behind it is owed, and never less than
 /// the tail the primary deadline already reserved — see the branch below for
-/// why. `None` is the short-window regime (<=500s remaining, a two-minute
+/// why. `None` is the short-window regime (no more than twice the tail
+/// `count_primary` reserves left when it starts: [`UNREDUCED_RETRY_RESERVE`],
+/// plus [`no_sbva_retry_want`] when the no-SBVA retry is armed; a two-minute
 /// limit included): the primary compile and its recovery would otherwise
 /// consume the whole wall, leaving the unreduced retry nothing, so a quarter
 /// of the remaining wall goes to it before Shannon split. Degenerate sub-2s

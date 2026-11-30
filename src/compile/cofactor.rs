@@ -34,10 +34,15 @@
 //!
 //! **Cost guard.** Every branch costs at least one merge into a copy of `R` and
 //! a disjunction in the join, whatever its clauses. The normal fold merges into
-//! the accumulator once per batch floor's worth of clauses ([`batch_floor`] at
-//! `R`), so the step is taken only when that is more merges than there are
-//! branches: `ceil(|C_t| / floor) > branches`. The guard is decided from the
-//! clause count, `R`'s floor and the branches `L` allows, before any fold.
+//! the accumulator once per batch floor's worth of clauses, so the step is
+//! taken only when that is more merges than there are branches:
+//! `ceil(|C_t| / floor) > branches`. The guard is decided from the clause
+//! count, the floor and the branches `L` allows, before any fold. The normal
+//! fold's floor is [`batch_floor`] at `L ∧ R`, which the guard does not build,
+//! so it reads the floor at `R`, the accumulator every branch starts from. The
+//! two differ only when `L ∧ R` and `R` fall on opposite sides of the large
+//! floor's threshold; the guard only picks between two exact steps, so the
+//! count does not depend on it.
 
 use tididi::diagram::Tdd;
 use tididi::reduce::ReductionPlan;

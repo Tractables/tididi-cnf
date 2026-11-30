@@ -241,36 +241,29 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>) -> Option<C
     Some((count >> route.simplify_pow2, peak_pairs))
 }
 
-/// Second fallback: re-reduce the same formula with SBVA off and recompile,
-/// inside this stage's own reserve.
+/// The no-SBVA retry of [`monotone_reduction`]: re-reduce the same formula
+/// with SBVA off and recompile, inside this stage's own reserve.
+/// [`count_primary`] runs [`no_sbva_retry_without_dve`] in its place.
 ///
-/// The primary compile keeps SBVA, which helps broadly; this stage recovers
-/// the class where SBVA is the reason the primary compile fails: SBVA
+/// The reduction keeps SBVA, which helps broadly; this stage recovers the
+/// class where SBVA is the reason the compile of the reduction fails: SBVA
 /// rewrites the input clause set into a shape whose diagram grows until
 /// recovery. Re-reducing the same `compile_formula` with SBVA off, asking
 /// vitri for its hypergraph construction, and re-entering the same compile
 /// path answers it.
 ///
 /// Engagement (all three, else the stage does not run):
-///  - the primary compile failed — this stage runs only among the fallbacks
-///    of [`count_primary`], which run only then;
+///  - the monotone reduction's own compile gave up or was skipped as no
+///    smaller than the formula;
 ///  - [`arm_no_sbva_retry`] armed it: the input is coloring-like and vitri's
 ///    SBVA policy is on;
-///  - SBVA ran in the primary reduction, as vitri's stage report says.
+///  - SBVA ran in the monotone reduction, as vitri's stage report says.
 ///
-/// The reduction is a retry of the same frontend session with SBVA off and the
-/// hypergraph vtree. vitri owns the clause-growth discard and reports it as a
-/// decline, which leaves the formula to the next fallback. A kept reduction
-/// becomes a compile attempt through `attempt_from_vitri_build`, like the
-/// primary one.
-///
-/// Ordering: this runs before the unreduced retry below. It is the targeted
-/// stage — gated on a structure signal that fires on a narrow class — while
-/// the unreduced retry is the generic catch-all, and the no-SBVA route is the
-/// cheaper of the two.
-///
-/// The [`monotone_reduction`] runs it too, with `reduce_monotone` set, so the
-/// retry asks Arjun for the reduction it skipped on that formula.
+/// The reduction is a retry of the same frontend session with SBVA off, the
+/// hypergraph vtree, and `reduce_monotone` set so that Arjun does not skip the
+/// monotone formula again. vitri owns the clause-growth discard and reports it
+/// as a decline, which leaves the formula to support enumeration. A kept
+/// reduction becomes a compile attempt through `attempt_from_vitri_build`.
 fn no_sbva_retry(
     run: &Run<'_>,
     compile_formula: &CnfFormula,
@@ -467,7 +460,7 @@ fn bisect_retry(
 /// runs out of memory while the unreduced formula compiles cheaply (the class
 /// where the reduction hurts). Shannon split does not help that class (each
 /// cofactor is reduced again and grows the same way), so this retry runs
-/// before Shannon split. The two narrower fallbacks run ahead of it. Bounded
+/// before Shannon split. The narrower fallbacks run ahead of it. Bounded
 /// to the `unreduced_retry_window` window so an attempt that does not answer
 /// falls through to Shannon split, which answers other classes.
 ///

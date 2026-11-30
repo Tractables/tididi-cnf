@@ -293,7 +293,8 @@ const RETRY_RESERVE: f64 = 0.25;
 /// The retry cut ([`CompileRun::retry_cut`]) of the plain compile on its
 /// first tree, which starts at `now`: [`RETRY_RESERVE`] of the time left
 /// before the run's `deadline`, when a `retry` follows a give-up and there
-/// is a deadline.
+/// is a deadline. The compile stops at the cut only once the allocator has
+/// gone eager; before that it runs to the deadline.
 fn retry_cut(retry: bool, deadline: Option<Instant>, now: Instant) -> Option<Instant> {
     let deadline = deadline.filter(|_| retry)?;
     Some(deadline - deadline.saturating_duration_since(now).mul_f64(RETRY_RESERVE))
