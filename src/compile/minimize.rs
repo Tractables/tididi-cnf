@@ -191,11 +191,19 @@ const COSTLY_SCAN_MIN_PAIRS: usize = 1 << 23;
 /// nodes: on a model counting instance, scans on 387 to 1,231 pairs per node
 /// removed 0 to 1.7% of the pairs (the first, 79% of the nodes, cost 29 G
 /// instructions), while scans that removed 15 to 90% of the pairs ran on at
-/// most 230.
+/// most 230. After such a scan that removed [`SCAN_MIN_PAIR_YIELD`] of its
+/// pairs the yield of the last one decides instead: on another instance, the
+/// skipped scans of 82 and 272 million pairs at 330 to 350 pairs per node,
+/// after one that removed half of its pairs, would have removed 87 and 95%.
 const SCAN_MAX_PAIRS_PER_NODE: usize = 256;
 
+/// The share of its pairs the last such scan's full reduction must remove for
+/// the next one at [`SCAN_MAX_PAIRS_PER_NODE`] or more to run.
+const SCAN_MIN_PAIR_YIELD: f64 = 0.1;
+
 /// The growth in nodes, over the diagram the last such scan ran on, under
-/// which such a scan is skipped, whatever the library's schedule says. On a
+/// which such a scan under [`SCAN_MAX_PAIRS_PER_NODE`] is skipped, whatever
+/// the library's schedule says. On a
 /// model counting instance a scan of 306 million pairs, 1.3 times the nodes
 /// of the scan before it, removed a third of the pairs for 196 million work
 /// units more than the reduction without it and saved nothing later.
@@ -407,6 +415,9 @@ pub(crate) struct MinimizeGate {
     /// The nodes of the last diagram of at least [`COSTLY_SCAN_MIN_PAIRS`]
     /// pairs whose unforced scan ran, times [`COSTLY_SCAN_MIN_GROWTH`] halves.
     costly_scan_floor: usize,
+    /// Whether that diagram's full reduction removed [`SCAN_MIN_PAIR_YIELD`]
+    /// of its pairs.
+    costly_scan_paid: bool,
     /// Whether the current fold is the root's, set by the step that runs it.
     /// Nothing folds the root's diagram again, so where its scans fall moves
     /// only its own work and size: any of its merges may scan when the work
@@ -476,7 +487,8 @@ impl MinimizeGate {
     /// as a scan the schedule called for would, and at a fold's end on at
     /// least [`SCAN_SAMPLE_MIN_PAIRS`] samples its yield first. A scan the gate did not force on at least
     /// [`COSTLY_SCAN_MIN_PAIRS`] pairs is skipped at [`SCAN_MAX_PAIRS_PER_NODE`]
-    /// and under [`COSTLY_SCAN_MIN_GROWTH`]. Contraction commutes with
+    /// unless the last one removed [`SCAN_MIN_PAIR_YIELD`] of its pairs, and
+    /// under it below [`COSTLY_SCAN_MIN_GROWTH`]. Contraction commutes with
     /// conjunction and summing out, a content-twin merge does not, so a scan
     /// inside a fold makes the fold's result depend on its batch boundaries.
     pub(crate) fn adaptive_minimize(
@@ -512,8 +524,10 @@ impl MinimizeGate {
                 let small = cur_pairs <= MID_FOLD_SCAN_MAX_PAIRS;
                 let weighed = !rescan && cur_pairs >= COSTLY_SCAN_MIN_PAIRS;
                 let low_yield = weighed
-                    && (cur_nodes < self.costly_scan_floor
-                        || cur_pairs >= cur_nodes.saturating_mul(SCAN_MAX_PAIRS_PER_NODE));
+                    && match cur_pairs >= cur_nodes.saturating_mul(SCAN_MAX_PAIRS_PER_NODE) {
+                        true => !self.costly_scan_paid,
+                        false => cur_nodes < self.costly_scan_floor,
+                    };
                 let skip = self.skip_content_twins || low_yield || !(fold_end || rescan || small);
                 if rescan {
                     self.content_twin_schedule = ContentTwinSchedule::default();
@@ -547,6 +561,7 @@ impl MinimizeGate {
                 let removed = cur_nodes.saturating_sub(post_nodes) as f64;
                 if weighed && !skip {
                     self.costly_scan_floor = cur_nodes.saturating_mul(COSTLY_SCAN_MIN_GROWTH) / 2;
+                    self.costly_scan_paid = cur_pairs.saturating_sub(post_pairs) as f64 >= cur_pairs as f64 * SCAN_MIN_PAIR_YIELD;
                 }
                 if rescan {
                     self.fold_start_work = eng.limits().work_units();
