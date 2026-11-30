@@ -51,6 +51,13 @@ pub(super) fn read_bundle(dir: &Path) -> Result<Bundle, Error> {
             reduced.num_vars(),
         )));
     }
+    if let Some(line) = undescribed_header(&meta, &record) {
+        return Err(Error::Input(format!(
+            "{} has {line}, which {} does not describe",
+            dir.join("reduced.cnf").display(),
+            dir.join("preprocess.json").display(),
+        )));
+    }
     let vtree = if record.unsat {
         FrontendVtree::Refuted
     } else if reduced.num_vars() == 0 {
@@ -59,6 +66,24 @@ pub(super) fn read_bundle(dir: &Path) -> Result<Bundle, Error> {
         FrontendVtree::Built(read_vtree_build(dir, &reduced)?)
     };
     Ok(Bundle { reduced, meta, record, vtree })
+}
+
+/// The header line of `reduced.cnf` that its record does not describe, if
+/// any. The run takes the mode, the show set and the weights from the record
+/// alone, so such a line would be ignored: weights an unweighted record never
+/// lifts, or a show set an unprojected one never counts over. vitri writes the
+/// header from the record, so a bundle it wrote has none.
+fn undescribed_header(meta: &vitri::cnf::CnfMeta, record: &PreprocessRecord) -> Option<String> {
+    if let Some(track) = meta.declared_track().filter(|&track| track != record.mode) {
+        return Some(format!("a `c t {}` line for a bundle of mode {}", track.token(), record.mode.token()));
+    }
+    if meta.declared_show_vars().is_some() && record.show_vars_reduced_dimacs.is_none() {
+        return Some("a `c p show` line".to_owned());
+    }
+    if meta.declared_weights().is_some() && record.reduced_weights.is_none() {
+        return Some("`c p weight` lines".to_owned());
+    }
+    None
 }
 
 /// The mode the bundle was made for, its record's, which the mode the caller

@@ -139,5 +139,7 @@ The run compiles `reduced.cnf` on `vtree.vtree`, one tree per component when
 `components.json` lists several, and preprocesses nothing. The mode is the one
 `preprocess.json` records, and the answer is the original formula's: the
 record's lift is applied to the count, and a compile's diagram is over the
-original variables. The compile conjoins each component's implied clauses,
+original variables. The record gives the show set and the weights too, and a
+`c t`, `c p show` or `c p weight` line in `reduced.cnf` that it does not
+describe is refused. The compile conjoins each component's implied clauses,
 the file its `components.json` entry names, after the component's own.

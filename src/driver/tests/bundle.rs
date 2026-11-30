@@ -88,3 +88,32 @@ fn the_mode_is_the_bundles_and_another_is_refused() {
     let error = bundle_mode(Some(Mode::Wmc), &record).unwrap_err();
     assert!(matches!(&error, Error::Usage(message) if message.contains("contradicts the bundle")), "{error:?}");
 }
+
+#[test]
+fn a_bundle_of_every_mode_reads_back() {
+    let show = "c p show 1 3 0\n";
+    let weights = "c p weight 1 0.3 0\nc p weight -3 0.6 0\n";
+    let both = format!("{show}{weights}");
+    for (mode, lines) in [("mc", ""), ("wmc", weights), ("pmc", show), ("pwmc", &both), ("compile", weights)] {
+        let dimacs = format!("p cnf 4 2\n{lines}1 2 0\n3 -4 0\n");
+        let dir = bundle_of(&dimacs, &format!(r#"{{"mode": "{mode}"}}"#), &format!("every_{mode}"));
+        if let Err(error) = read_bundle(&dir) {
+            panic!("mode {mode}: {error:?}");
+        }
+    }
+}
+
+#[test]
+fn a_header_line_the_record_does_not_describe_is_refused() {
+    for (name, line, named) in [
+        ("track", "c t wmc\n", "a `c t wmc` line for a bundle of mode mc"),
+        ("show", "c p show 1 0\n", "a `c p show` line"),
+        ("weights", "c p weight 1 0.3 0\n", "`c p weight` lines"),
+    ] {
+        let dir = bundle_of(TWO_COMPONENTS, AS_IS, &format!("header_{name}"));
+        let reduced = std::fs::read_to_string(dir.join("reduced.cnf")).unwrap();
+        std::fs::write(dir.join("reduced.cnf"), format!("{reduced}{line}")).unwrap();
+        let message = input_error(read_bundle(&dir));
+        assert!(message.contains(named) && message.contains("preprocess.json"), "{message}");
+    }
+}
