@@ -423,7 +423,7 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 [[package]]
 name = "tididi"
 version = "0.2.0"
-source = "git+https://github.com/Tractables/tididi?branch=main#3d403bd492853d0fd81faa65345172fc665c2e42"
+source = "git+https://github.com/Tractables/tididi?branch=main#3ca084cc1672a0a07212f496e838f99c25a9b16e"
 dependencies = [
  "itoa",
  "num-bigint",
