@@ -819,7 +819,6 @@ pub(crate) fn allsat_share_ms(time_limit_ms: Option<u64>, share: f64) -> u64 {
     crate::budget::resolve_scaled(time_limit_ms, share, 60_000, 10_000, 1_800_000)
 }
 
-/// Near-full skip. The AllSAT enum only wins when the feasible projection set
 /// Counts the show set by enumeration: a 2^K sweep first, then, when the sweep
 /// declines and the constrained show set has at most [`MAX_ENUM_SHOW`]
 /// variables, a projected AllSAT enumeration of the feasible projections.

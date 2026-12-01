@@ -457,9 +457,8 @@ pub(crate) fn limit_address_space(mb: u64) -> Result<AddressSpaceLimit, crate::E
 /// This is the run's own equivalent of `ulimit -v`. Its purpose is to make a
 /// memory ceiling *visible* to the solver's memory-adaptive machinery, all of
 /// which keys off [`rlimit_as_bytes`] (a `getrlimit` syscall): the lazy→eager
-/// arena-decay flip in this module, the library's growth-mode headroom check
-/// (installed as a memory hook in `driver::solve_on`), and the bail projection
-/// in `stage/mc/recovery.rs`. Under a cgroup memory limit the real cap is
+/// arena-decay flip in this module and the library's growth-mode headroom
+/// check (installed as a memory hook in `driver::solve_on`). Under a cgroup memory limit the real cap is
 /// enforced out-of-band and is *invisible* to `getrlimit`, so without this
 /// call those mechanisms stay inert and a bloating compile drives the whole
 /// process into an OOM-kill instead of Shannon-splitting. Mirroring the cgroup

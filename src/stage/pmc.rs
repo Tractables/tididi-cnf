@@ -179,21 +179,6 @@ fn strengthen_and_eliminate(run: &Run<'_>, problem: &Problem<Unweighted>) -> Ste
     projection_step(problem, None, &tail_config, work, "[pmc] strengthen-eliminate", "the first bundle")
 }
 
-/// Run the SAT-backed definability oracle over the residual projected vars, then
-/// split the certified-defined vars into marginalize-vs-∃-forget by the
-/// resolvent bound (`pos*neg > pos+neg` ⇒ declined / high-fanout) and return the
-/// ∃-forget set: free vars, budget-exhausted "unknown" vars, then the defined
-/// vars forgotten rather than marginalized. The bound is the first test of
-/// vitri's rule for which variables its elimination tries; vitri keeps that rule
-/// private, so it is written out here, without the rule's other two tests.
-///
-/// The oracle's budget is sound: an unknown result keeps the var, only a proven
-/// UNSAT removes one — more budget trades coverage for time, never correctness.
-/// The budget is the `HiddenDefinabilityConfig` default, its wall cut at
-/// `deadline`, the run's wall. Once that has passed the oracle does not run,
-/// and every projected var is ∃-forgotten, as an unknown one is.
-///
-/// The certified-defined vars are split into marginalize (factor 1) vs ∃-forget.
 /// Positive and negative clause-literal frequencies per variable in `work`.
 fn literal_polarity_counts(work: &CnfFormula) -> Vec<(u64, u64)> {
     let mut freq = vec![(0u64, 0u64); work.num_vars() as usize];
@@ -213,6 +198,21 @@ fn literal_polarity_counts(work: &CnfFormula) -> Vec<(u64, u64)> {
 /// Split the hidden variables into those the vtree construction forgets early
 /// (returned) and the high-fanout show-defined ones, which it leaves for
 /// marginalization during compile.
+///
+/// The SAT-backed definability oracle runs over the residual projected vars,
+/// then the certified-defined vars are split into marginalize-vs-∃-forget by
+/// the resolvent bound (`pos*neg > pos+neg` ⇒ declined / high-fanout). The
+/// ∃-forget set returned is the free vars, the budget-exhausted "unknown"
+/// vars, then the defined vars forgotten rather than marginalized. The bound
+/// is the first test of vitri's rule for which variables its elimination
+/// tries; vitri keeps that rule private, so it is written out here, without
+/// the rule's other two tests.
+///
+/// The oracle's budget is sound: an unknown result keeps the var, only a proven
+/// UNSAT removes one — more budget trades coverage for time, never correctness.
+/// The budget is the `HiddenDefinabilityConfig` default, its wall cut at
+/// `deadline`, the run's wall. Once that has passed the oracle does not run,
+/// and every projected var is ∃-forgotten, as an unknown one is.
 ///
 /// Both operations are sound for a show-defined var (Prop 1 of Lagniez, Lonca
 /// and Marquis, IJCAI 2016: ∃ ≡ Σ); the split is purely about the diagram peak.
