@@ -22,14 +22,15 @@ use crate::config::Config;
 use crate::frontend::record::ArjunReduction;
 use crate::frontend::{FrontendVtree, McFrontendAttempt, mc_frontend_attempt};
 use crate::output::AnsweredBy;
-use crate::stage::{PORTFOLIO_VTREE_SPEC, RETRY_VTREE_SPEC, Run, bisect_retry_applies};
+use crate::stage::attempt::{Stopped, retry_on_bisection};
+use crate::stage::{PORTFOLIO_VTREE_SPEC, RETRY_VTREE_SPEC, Run};
 use crate::vtree::VtreeBuild;
 
 use super::windows::{
     bisect_retry_deadline, monotone_reduction_window, no_sbva_retry_window, primary_compile_deadline,
     unreduced_retry_window,
 };
-use super::attempt::{Stopped, attempt_from_vitri_build, attempt_on, count_attempt, count_reduced};
+use super::attempt::{attempt_from_vitri_build, attempt_on, count_attempt, count_reduced};
 use super::recovery::{Counted, Recovered, Route, count_with_recovery};
 use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
 
@@ -37,7 +38,7 @@ use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fallback {
     /// The kept reduction once more, on vitri's hypergraph bisection,
-    /// [`RETRY_VTREE_SPEC`], when [`bisect_retry_applies`], as the plain
+    /// [`RETRY_VTREE_SPEC`], when [`retry_on_bisection`] applies, as the plain
     /// compile retries a compile that ran out of memory. The portfolio scores
     /// its candidates without compiling on them, and the candidates it ranks
     /// close tend to run out of memory together, while the bisection, which
@@ -158,10 +159,7 @@ impl Fallback {
     /// a reader chasing a lost instance needs says so on stderr.
     fn runs(self, cx: &Cascade<'_, '_>) -> bool {
         match self {
-            Fallback::BisectRetry => {
-                cx.kept.is_some()
-                    && bisect_retry_applies(cx.run.config.explicit_vtree(), cx.pick, cx.primary_deadline, Instant::now())
-            }
+            Fallback::BisectRetry => cx.kept.is_some() && cx.stopped.is_some(),
             Fallback::NoSbvaRetry => cx.no_sbva.is_some(),
             Fallback::SupportEnum(ProbeMode::Resume) => cx.enumerated == Some(EnumOutcome::Deferred),
             Fallback::SupportEnum(_) => cx.kept.is_some(),
@@ -213,15 +211,10 @@ impl Fallback {
         let run = cx.run;
         match self {
             Fallback::BisectRetry => {
-                let ar = cx.kept?;
-                eprintln!(
-                    "[mc] bisect-retry: the compile on {} failed ({}); compiling the reduction once more on \
-                     {RETRY_VTREE_SPEC} ({})",
-                    cx.pick.unwrap_or(run.config.vtree_spec()),
-                    cx.stopped.map_or_else(|| "no reason given".to_owned(), Stopped::to_string),
-                    window.until.map_or_else(|| "no time limit".to_owned(), |_| format!("{}s left", window.reserve.as_secs())),
-                );
-                let attempt = attempt_on(&run, &ar.formula, RETRY_VTREE_SPEC, ar.lift_pow2, window.until)?;
+                let (ar, first) = (cx.kept?, cx.stopped?);
+                let built =
+                    retry_on_bisection(&run, &ar.formula, cx.pick, first, cx.primary_deadline, window.until, "[mc]").ok()?;
+                let attempt = attempt_from_vitri_build(ar.formula.clone(), built, ar.lift_pow2);
                 let counted = count_attempt(&run, attempt, window.until).ok()?;
                 eprintln!("[mc] bisect-retry: counted in {}ms", now.elapsed().as_millis());
                 Some(counted)

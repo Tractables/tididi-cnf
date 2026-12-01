@@ -77,7 +77,7 @@ use crate::mem::{mapped_bytes, purge_all_arenas, rlimit_as_bytes};
 use crate::output::AnsweredBy;
 use crate::stage::{Run, panic_payload_message};
 
-use super::attempt::Stopped;
+use crate::stage::attempt::Stopped;
 
 /// A compile's answer: the count, in the space of the formula it was handed,
 /// and the largest diagram it reached, in pairs.

@@ -3,10 +3,10 @@
 //!
 //! vitri's compile preprocessing reduces the formula and builds the vtree
 //! paired with the reduction; the reduction compiles on that tree, and when
-//! that compile runs out of memory with time left, once more on vitri's
-//! hypergraph bisection ([`compile_with_retry`]); the diagram is then
-//! expanded back to the original variables. A vitri bundle enters after the
-//! preprocessing, with its reduced formula and its vtree.
+//! that compile stops with time left, once more on vitri's hypergraph
+//! bisection ([`retry_on_bisection`]); the diagram is then expanded back to
+//! the original variables. A vitri bundle enters after the preprocessing,
+//! with its reduced formula and its vtree.
 
 use std::time::Instant;
 
@@ -15,11 +15,12 @@ use tididi::vtree::{Home, Vtree};
 use vitri::cnf::CnfFormula;
 
 use crate::Error;
-use crate::compile::{CompileOptions, CompileRun, Compiled, ComponentPlan, GiveUp, compile_with};
+use crate::compile::{CompileOptions, CompileRun, Compiled, ComponentPlan, GiveUp, compile_with, reported};
 use crate::frontend::CompileFrontendAttempt;
 use crate::output::{AnsweredBy, CompileAnswer, PreprocessReport};
-use crate::vtree::{VtreeBuild, VtreeOptions, build_vtree_with_components};
+use crate::vtree::VtreeBuild;
 
+use super::attempt::{Stopped, compiled, retry_on_bisection};
 use super::{RETRY_VTREE_SPEC, Run, bisect_retry_applies};
 
 /// The plain compile of `formula`: vitri's `compile` preprocessing, the
@@ -91,14 +92,21 @@ fn compile_attempt(run: &Run<'_>, attempt: CompileFrontendAttempt) -> Result<Com
     // so its intrinsic model count is already in the input formula's space.
     // The readout runs under the same limits as the compile, and a refusal
     // ends the run as the compile's would.
-    let count = eng.model_count(&tdd).map_err(|error| gave_up(GiveUp::from_operation(eng, error)))?;
+    let count = eng.model_count(&tdd).map_err(|error| {
+        let give_up = GiveUp::from_operation(eng, error);
+        give_up.report();
+        Error::from(give_up)
+    })?;
     Ok(CompileAnswer { tdd, count, peak_pairs: peak, preprocessing, compile_ms, answered_by })
 }
 
 /// Compile `reduced` on the frontend's vtree, `built`, and when that compile
-/// runs out of memory, once more on vitri's hypergraph bisection,
-/// [`RETRY_VTREE_SPEC`] ([`bisect_retry_applies`] says when). `pick` is the
-/// portfolio's winner, `None` when no portfolio ran.
+/// stops with time left, once more on vitri's hypergraph bisection,
+/// [`RETRY_VTREE_SPEC`] ([`retry_on_bisection`] says when). `pick` is the
+/// portfolio's winner, `None` when no portfolio ran. Each compile runs under
+/// panic isolation ([`compiled`]): a panic, a refused allocation among them,
+/// is a stop like any other, so it gets the retry, and a panic with nothing
+/// behind it ends the run as a compile that gave up.
 ///
 /// The portfolio picks its vtree by scoring candidates, not by compiling on
 /// them, and on some formulas the diagram outgrows memory on the pick while
@@ -125,58 +133,14 @@ fn compile_with_retry(
 ) -> Result<(Compiled, AnsweredBy), Error> {
     let now = Instant::now();
     let retry = bisect_retry_applies(run.config.explicit_vtree(), pick, run.deadline, now);
-    let give_up = match compile_on(run, reduced, built, retry_cut(retry, run.deadline, now)) {
+    let first = match compile_on(run, reduced, built, retry_cut(retry, run.deadline, now)) {
         Ok(compiled) => return Ok((compiled, AnsweredBy::Compile)),
-        Err(give_up) => give_up,
+        Err(first) => first,
     };
-    // Inputs that do not fit are a fault of the route, which a second vtree
-    // would only hide.
-    if matches!(give_up, GiveUp::Invalid(_))
-        || !bisect_retry_applies(run.config.explicit_vtree(), pick, run.deadline, Instant::now())
-    {
-        return Err(gave_up(give_up));
-    }
-    give_up.report();
-    // The failed compile's diagrams and vtrees are dropped; what it leaves on
-    // the engine and in the allocator is given back the way the model count's
-    // fallbacks do before they compile on the same engine.
-    let (held_before, held_after) = crate::compile::release_failed_compile(run.eng).held_mib();
-    eprintln!(
-        "[compile] bisect-retry: the compile on {} {} with {}; \
-         compiling once more on {RETRY_VTREE_SPEC} (mapped+retained {} → {} MiB after the purge)",
-        pick.unwrap_or(run.config.vtree_spec()),
-        if give_up == GiveUp::Stopped { "outgrew the allocator's lazy range by its retry cut" } else { "ran out of memory" },
-        run.deadline.map_or_else(
-            || "no time limit".to_owned(),
-            |deadline| format!("{}s left", deadline.saturating_duration_since(Instant::now()).as_secs()),
-        ),
-        held_before,
-        held_after,
-    );
+    let built = retry_on_bisection(run, reduced, pick, &first, run.deadline, run.deadline, "[compile]")?;
     run.started_on.replace(Some(crate::output::ChosenTree::of_spec(RETRY_VTREE_SPEC)));
-    compile_on_bisection(run, reduced).map(|compiled| (compiled, AnsweredBy::BisectRetry)).map_err(gave_up)
-}
-
-/// One compile of `reduced` to the run's wall on a [`RETRY_VTREE_SPEC`] vtree
-/// built for it now.
-///
-/// The construction gets the share of the time left that every standalone
-/// construction gets ([`crate::budget::vtree_deadline`]), which near the wall
-/// is all of it. A bisection still unfinished when it passes is no vtree, and
-/// the retry gives up as a compile stopped at its deadline does, with the
-/// construction's reason on stderr.
-fn compile_on_bisection(run: &Run<'_>, reduced: &CnfFormula) -> Result<Compiled, GiveUp> {
-    let options = VtreeOptions::default()
-        .with_deadline(crate::budget::vtree_deadline(run.deadline))
-        .with_run_policy(run.config);
-    let built = run.config.vtree_time.time(|| build_vtree_with_components(reduced, RETRY_VTREE_SPEC, &options));
-    match built {
-        Ok(built) => compile_on(run, reduced, built.bind(run), None),
-        Err(error) => {
-            eprintln!("[compile] bisect-retry: no tree: {error}");
-            Err(GiveUp::Stopped)
-        }
-    }
+    let retried = compile_on(run, reduced, built, None)?;
+    Ok((retried, AnsweredBy::BisectRetry))
 }
 
 /// The share of the time left when the plain compile starts on the
@@ -196,23 +160,20 @@ fn retry_cut(retry: bool, deadline: Option<Instant>, now: Instant) -> Option<Ins
 
 /// One compile of `reduced` on `built`, its component vtrees as the plan and
 /// its implied clauses conjoined, to the run's wall or the `retry_cut`
-/// ([`CompileRun::retry_cut`]). The vtrees are dropped when it returns.
+/// ([`CompileRun::retry_cut`]), under panic isolation. The vtrees are
+/// dropped when it returns.
 fn compile_on(
     run: &Run<'_>,
     reduced: &CnfFormula,
     built: VtreeBuild,
     retry_cut: Option<Instant>,
-) -> Result<Compiled, GiveUp> {
+) -> Result<Compiled, Stopped> {
     let plan = ComponentPlan::from_components(built.components.as_deref());
     let options = CompileOptions { plan, deadline: run.deadline, ..CompileOptions::default() };
-    compile_with(run.eng, &built.conjoined(reduced), &built.root, options, CompileRun { retry_cut, ..run.compile })
-}
-
-/// A give-up of the plain compile route, which has nothing to fall back to:
-/// reported, and the end of the run.
-fn gave_up(give_up: GiveUp) -> Error {
-    give_up.report();
-    Error::from(give_up)
+    let run_with_cut = CompileRun { retry_cut, ..run.compile };
+    compiled(run, "[compile] compile", || {
+        reported(compile_with(run.eng, &built.conjoined(reduced), &built.root, options, run_with_cut))
+    })
 }
 
 #[cfg(test)]

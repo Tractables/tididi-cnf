@@ -2,6 +2,7 @@ use super::*;
 use std::sync::Arc;
 use tididi::Engine;
 use crate::config::Config;
+use crate::vtree::VtreeOptions;
 
 /// A count readout the batch limits refuse ends the run as a refused compile
 /// does: an incomplete run, not a failed artifact.
@@ -58,7 +59,7 @@ fn a_compile_out_of_memory_on_its_vtree_answers_on_the_bisection() {
     let context = Arc::new(tididi::Context::new());
     context.run(|eng| {
         let _budget = eng.limits().edit(|limits| limits.with_memory_budget_bytes(Some(BUDGET_BYTES)));
-        let linear = |run: &crate::stage::Run<'_>| {
+        let linear = |run: &Run<'_>| {
             let root = crate::vtree::build_vtree(&formula, "linear", &VtreeOptions::default()).unwrap();
             VtreeBuild { root, components: None, implied: Vec::new() }.bind(run)
         };
@@ -80,50 +81,4 @@ fn a_compile_out_of_memory_on_its_vtree_answers_on_the_bisection() {
             (num_bigint::BigUint::from(1u32) << N as usize) - 1u32,
         );
     });
-}
-
-/// A retry that starts too late to build its vtree gives up the way a compile
-/// stopped at its deadline does; the construction's failure is not a crash.
-#[test]
-fn a_retry_out_of_time_for_its_vtree_gives_up() {
-    let formula = paired(24);
-    let context = Arc::new(tididi::Context::new());
-    context.run(|eng| {
-        let config = crate::test_support::minimal_config();
-        let run = Run { deadline: Some(Instant::now()), ..crate::test_support::run(eng, &config) };
-        let result = compile_on_bisection(&run, &formula);
-        assert!(matches!(result, Err(GiveUp::Stopped)), "{:?}", result.map(|compiled| compiled.diagram.pair_count()));
-    });
-}
-
-/// The retry's construction is one vitri accepts, of the family the retry
-/// checks the portfolio's pick against.
-#[test]
-fn the_retry_vtree_is_a_vitri_spec_of_its_family() {
-    vitri::spec::validate_vtree_spec(RETRY_VTREE_SPEC)
-        .expect("the retry construction must stay inside vitri's spec grammar");
-    assert_eq!(crate::vtree::spec_family(RETRY_VTREE_SPEC), "hypergraph-bisect");
-}
-
-/// The retry needs a vtree the default portfolio picked, of another family
-/// than the retry's, and time left.
-#[test]
-fn the_retry_needs_the_default_portfolio_another_family_and_time_left() {
-    let now = Instant::now();
-    let later = Some(now + std::time::Duration::from_secs(60));
-    let pick = Some("goatd-incidence:candidate=1");
-    assert!(bisect_retry_applies(false, pick, later, now));
-    assert!(bisect_retry_applies(false, pick, None, now), "a run with no time limit has time left");
-    assert!(bisect_retry_applies(false, None, later, now), "no portfolio ran");
-    assert!(
-        bisect_retry_applies(false, Some("flowcutter-primal:binarize=hypergraph-bisect"), later, now),
-        "a parameter naming the family does not make the vtree a bisection",
-    );
-    assert!(!bisect_retry_applies(true, pick, later, now), "an explicit --vtree is the vtree asked for");
-    assert!(!bisect_retry_applies(false, Some(RETRY_VTREE_SPEC), later, now));
-    assert!(
-        !bisect_retry_applies(false, Some("hypergraph-bisect:imbalance=0.25"), later, now),
-        "the portfolio already picked a bisection",
-    );
-    assert!(!bisect_retry_applies(false, pick, Some(now), now), "a compile stopped at the deadline");
 }

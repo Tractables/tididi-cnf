@@ -26,7 +26,8 @@ use vitri::cnf::CnfFormula;
 use crate::output::{AnsweredBy, Attribution, CascadeVtrees, McAnswer, PreprocessReport, Reduction};
 use crate::stage::{RETRY_VTREE_SPEC, Run};
 
-use attempt::{Stopped, attempt_from_vitri_build, count_attempt, count_reduced};
+use attempt::{attempt_from_vitri_build, count_attempt, count_reduced};
+use crate::stage::attempt::Stopped;
 use cascade::{arm_no_sbva_retry, count_primary, count_without_reduction};
 use recovery::{Recovered, Route, count_with_recovery};
 

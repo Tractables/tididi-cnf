@@ -114,6 +114,7 @@ driver to record.
 | file | what it holds |
 |---|---|
 | `mod.rs` | `Run`, what every stage reads: the engine, the configuration, the run's deadline, what the run sets for its compiles and where the run names the tree its main compile starts on. `run_isolated`, which a leaf compile that may panic runs under, and `count_streaming`, the component-at-a-time count the model count and the projected weighted count share. |
+| `attempt.rs` | What the plain compile and the model count share around one compile: why it stopped, the compile under panic isolation, and the bisection retry after a first compile that stopped. |
 | `function.rs` | The plain compile: vitri's compile preprocessing, the compile on the vtree paired with it, the bisection retry, and the expansion back to the original variables. |
 | `mc/` | The model count. The cascade: Arjun reduces the formula, the primary compile runs on the reduction, then the fallbacks, support enumeration among them, and Shannon split when they fail. The streaming compile under an explicit `--vtree`, with Shannon split behind it. One recovery orders both. |
 | `wmc.rs` | The weighted count: Arjun's reduction first, then the simplified formula. |
@@ -165,7 +166,8 @@ checkers through the library's `testing` feature,
 The compiler adds one invariant, about its build: the release profile keeps
 `panic = "unwind"`, as [CONTRIBUTING.md][contributing-code] requires.
 `src/mem.rs`'s module doc says why the panic has to come from the call site of
-the failed allocation, and `src/stage/mc/recovery.rs` catches it.
+the failed allocation, and `src/stage/attempt.rs` and
+`src/stage/mc/recovery.rs` catch it.
 
 ## Design pages
 

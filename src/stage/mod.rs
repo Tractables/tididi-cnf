@@ -13,8 +13,9 @@
 //! their counting vtree. `conditioning.rs` is the projected count's
 //! show-variable conditioning and `structured_count.rs` its count over a
 //! separator. Every stage reads the run through [`Run`], a leaf compile that
-//! may panic runs under [`run_isolated`] or, in the model count, its own
-//! isolation, and the model count and the
+//! may panic runs under [`run_isolated`] or, in the plain compile and the
+//! model count, [`attempt::compiled`], those two share the bisection retry
+//! (`attempt.rs`), and the model count and the
 //! weighted projected count share [`count_streaming`]. All of them call
 //! `compile`, `vtree` and `enumeration`; nothing below them calls back up
 //! here.
@@ -32,6 +33,7 @@ use crate::compile::{CompileRun, GiveUp, model_count_streaming};
 use crate::config::Config;
 use crate::vtree::{VtreeOptions, build_vtree, built_or_give_up, spec_family, split_components};
 
+mod attempt;
 mod conditioning;
 mod function;
 mod mc;
@@ -61,7 +63,7 @@ const PORTFOLIO_VTREE_SPEC: &str = "portfolio";
 /// for it beside the re-reduction on coloring-like inputs, where it keeps the
 /// clause structure that motivated removing SBVA; and the bisection retry of
 /// the plain compile and of the model count, when the compile on the
-/// portfolio's vtree runs out of memory ([`bisect_retry_applies`]). It is
+/// portfolio's vtree runs out of memory ([`attempt::retry_on_bisection`]). It is
 /// caller policy, not a vtree path of this crate's: vitri parses the spec and
 /// owns the construction.
 pub(crate) const RETRY_VTREE_SPEC: &str = "hypergraph-bisect:imbalance=0.40";
@@ -173,16 +175,19 @@ fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// the caller scores the instance unsolved — instead of aborting the process.
 ///
 /// The shared panic-isolation seam for leaf compiles: the WMC compiles, PMC's
-/// first compile and the PWMC compile route through it. The model count
-/// catches its own panics, because it keeps a panic as the reason its
-/// recovery reads.
+/// first compile and the PWMC compile route through it. The plain compile and
+/// the model count catch their panics through [`attempt::compiled`], because
+/// they keep a panic as the reason their retries read.
 fn run_isolated<T>(label: impl std::fmt::Display, f: impl FnOnce() -> Option<T>) -> Option<T> {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
-        Ok(r) => r,
-        Err(payload) => {
-            let msg = panic_payload_message(payload.as_ref());
-            eprintln!("{label}: panicked: {msg}");
-            None
-        }
-    }
+    isolated(label, f).ok().flatten()
+}
+
+/// `f` under `catch_unwind`: its value, or the panic's message, logged after
+/// `label`.
+fn isolated<T>(label: impl std::fmt::Display, f: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|payload| {
+        let msg = panic_payload_message(payload.as_ref());
+        eprintln!("{label}: panicked: {msg}");
+        msg
+    })
 }
