@@ -26,7 +26,7 @@ use vitri::cnf::CnfFormula;
 use crate::output::{AnsweredBy, Attribution, CascadeVtrees, McAnswer, PreprocessReport, Reduction};
 use crate::stage::{RETRY_VTREE_SPEC, Run};
 
-use attempt::{attempt_from_vitri_build, count_attempt};
+use attempt::{attempt_from_vitri_build, count_attempt, count_reduced};
 use cascade::{arm_no_sbva_retry, count_primary, count_without_reduction};
 use recovery::{Recovered, Route, count_with_recovery};
 
@@ -96,16 +96,12 @@ fn run_mc_cascade(
     let simplify_pow2 = bundle.count_lift.simplify_pow2;
     let preprocessing = bundle.telemetry;
     let reduction = reduction(bundle.stages.arjun.as_ref());
-    // Both vtree-less outcomes end here: a refuted formula counts 0, a
-    // fully resolved one the lift alone.
+    // A formula the preprocessing settled ends here, with nothing compiled.
     let primary_vtree = match attempt.vtree {
         crate::frontend::FrontendVtree::Built(built) => built.bind(run),
-        _ => {
-            let count = if bundle.record.unsat {
-                num_bigint::BigUint::from(0u32)
-            } else {
-                num_bigint::BigUint::from(1u32) << bundle.count_lift.total_pow2()
-            };
+        settled => {
+            let lift_pow2 = bundle.count_lift.total_pow2();
+            let (count, _) = count_reduced(run, bundle.reduced, settled, lift_pow2, None)?;
             return Some(McOutcome {
                 count,
                 peak_pairs: 0,

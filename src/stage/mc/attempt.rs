@@ -17,6 +17,7 @@ use vitri::cnf::CnfFormula;
 
 use crate::budget::vtree_deadline;
 use crate::compile::model_count_streaming;
+use crate::frontend::FrontendVtree;
 use crate::stage::{Run, run_isolated};
 use crate::vtree::{
     Component, ComponentVtree, VtreeBuild, VtreeOptions, build_vtree_with_components, built_or_give_up, whole_formula_component,
@@ -56,6 +57,28 @@ pub(super) fn count_attempt(
         model_count_streaming(run.eng, &formula, &components, |_sub| vtrees.next(), None, deadline, run.compile)
     })
     .map(|(count, peak)| (count << lift_pow2, peak))
+}
+
+/// The count of `reduced`, what a frontend left of a formula, times
+/// `2^lift_pow2`: settled by the preprocessing when `vtree` says it resolved
+/// every variable (the lift alone) or refuted the formula (0), and otherwise
+/// compiled on the tree vitri built for it against `deadline`. The one
+/// reading of a frontend's outcome for every count that runs a frontend: the
+/// root's, a retry's and a cofactor's.
+pub(super) fn count_reduced(
+    run: &Run<'_>,
+    reduced: CnfFormula,
+    vtree: FrontendVtree,
+    lift_pow2: u32,
+    deadline: Option<Instant>,
+) -> Option<(BigUint, usize)> {
+    match vtree {
+        FrontendVtree::Built(built) => {
+            count_attempt(run, attempt_from_vitri_build(reduced, built.bind(run), lift_pow2), deadline)
+        }
+        FrontendVtree::FullyResolved => Some((BigUint::from(1u32) << lift_pow2, 0)),
+        FrontendVtree::Refuted => Some((BigUint::ZERO, 0)),
+    }
 }
 
 /// Consume a vitri frontend attempt's already-built vtree into one compile

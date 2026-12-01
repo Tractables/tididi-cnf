@@ -12,7 +12,6 @@
 //! `2^k` multiplier before returning, so the count leaving this module is
 //! always in the space of the formula it was handed.
 
-use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use vitri::bundle::{FrontendRetryConfig, FrontendSession};
@@ -21,6 +20,7 @@ use crate::budget::not_past;
 use crate::compile::release_failed_compile;
 use crate::config::Config;
 use crate::frontend::record::ArjunReduction;
+use crate::frontend::{FrontendVtree, McFrontendAttempt, mc_frontend_attempt};
 use crate::output::AnsweredBy;
 use crate::stage::{PORTFOLIO_VTREE_SPEC, RETRY_VTREE_SPEC, Run, bisect_retry_applies};
 use crate::vtree::VtreeBuild;
@@ -29,7 +29,7 @@ use super::windows::{
     bisect_retry_deadline, monotone_reduction_window, no_sbva_retry_window, primary_compile_deadline,
     unreduced_retry_window,
 };
-use super::attempt::{attempt_from_vitri_build, attempt_on, count_attempt};
+use super::attempt::{attempt_from_vitri_build, attempt_on, count_attempt, count_reduced};
 use super::recovery::{Counted, Recovered, Route, count_with_recovery};
 use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
 
@@ -284,14 +284,7 @@ pub(super) fn count_cofactor(run: &Run<'_>, form: &CnfFormula, route: Route) -> 
                 prepared.reduced.num_vars(),
                 prepared.reduced.clauses().len(),
             );
-            match attempt.vtree {
-                crate::frontend::FrontendVtree::Built(built) => {
-                    let attempt = attempt_from_vitri_build(prepared.reduced, built.bind(run), lift_pow2);
-                    count_attempt(run, attempt, run.deadline)
-                }
-                crate::frontend::FrontendVtree::FullyResolved => Some((num_bigint::BigUint::from(1u32) << lift_pow2, 0)),
-                crate::frontend::FrontendVtree::Refuted => Some((num_bigint::BigUint::from(0u32), 0)),
-            }
+            count_reduced(run, prepared.reduced, attempt.vtree, lift_pow2, run.deadline)
         },
     );
     counted.unwrap_or_else(|error| {
@@ -315,70 +308,6 @@ pub(super) fn arm_no_sbva_retry(config: &Config) -> bool {
         profile.var_occurrence_cv, profile.clause_width_cv,
     );
     true
-}
-
-struct RetryLog<'a> {
-    tag: &'a str,
-    declined: &'a str,
-    next: &'a str,
-}
-
-/// Retry `session` under `retry` inside `window`: cap Arjun at half the
-/// window so the reduce cannot consume the compile's share, run the retry,
-/// log the reduction summary on stderr, answer early when the retry refuted
-/// or fully resolved `formula`, and otherwise bind its vtree to `run.eng`.
-fn retry_frontend_session(
-    run: &Run<'_>,
-    formula: &CnfFormula,
-    session: &FrontendSession<'_>,
-    window: Window,
-    retry: &FrontendRetryConfig,
-    log: RetryLog<'_>,
-) -> Option<ControlFlow<Counted, (vitri::bundle::PreprocessBundle, VtreeBuild)>> {
-    let arjun_budget = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms).min(window.reserve / 2);
-    let budget = vitri::bundle::RetryBudget::new(window.until?, arjun_budget).ok()?;
-    let retried = match run.config.vtree_time.count(|| session.retry(budget, retry)) {
-        Ok(Some(retried)) => retried,
-        Ok(None) => {
-            eprintln!("{}: {} — {}", log.tag, log.declined, log.next);
-            return None;
-        }
-        Err(error) => {
-            eprintln!("{}: vitri's frontend failed ({error}) — {}", log.tag, log.next);
-            return None;
-        }
-    };
-    let tag = log.tag;
-    let crate::frontend::McFrontendAttempt { preprocessed, vtree } =
-        crate::frontend::mc_frontend_attempt(retried, &run.config.vtree_time);
-    let arjun_pow2 = preprocessed.count_lift.arjun_pow2;
-    eprintln!(
-        "{tag}: arjun reduced in {}ms — {}v/{}c → {}v/{}c, lift=2^{}",
-        preprocessed.telemetry.arjun_ms.unwrap_or(preprocessed.telemetry.total_ms),
-        formula.num_vars(),
-        formula.clauses().len(),
-        preprocessed.reduced.num_vars(),
-        preprocessed.reduced.clauses().len(),
-        arjun_pow2,
-    );
-    Some(match vtree {
-        // A refuted retry has answered the instance: the count is 0, and no
-        // lift can move it, so nothing is built or compiled on top of it.
-        crate::frontend::FrontendVtree::Refuted => {
-            eprintln!("{tag}: arjun refuted the formula");
-            ControlFlow::Break((num_bigint::BigUint::from(0u32), 0))
-        }
-        // Full-resolve short-circuit: the answer is the reduction's lift
-        // alone, folded here as any count of a reduction is.
-        crate::frontend::FrontendVtree::FullyResolved => {
-            eprintln!("{tag}: arjun resolved every variable");
-            ControlFlow::Break((num_bigint::BigUint::from(1u32) << arjun_pow2, 0))
-        }
-        // `StageOutcome::Ran` means vitri's own NotSmaller gate kept this
-        // reduction. A discarded result returned before this match, so there
-        // is no second clause-growth decision here.
-        crate::frontend::FrontendVtree::Built(built) => ControlFlow::Continue((preprocessed, built.bind(run))),
-    })
 }
 
 /// The run's input and the simplify chain's lift, for
@@ -427,14 +356,7 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Win
                 prepared.reduced.num_vars(),
                 prepared.reduced.clauses().len(),
             );
-            match attempt.vtree {
-                crate::frontend::FrontendVtree::Built(built) => {
-                    let attempt = attempt_from_vitri_build(prepared.reduced, built.bind(run), lift_pow2);
-                    count_attempt(run, attempt, window.until)
-                }
-                crate::frontend::FrontendVtree::FullyResolved => Some((num_bigint::BigUint::from(1u32) << lift_pow2, 0)),
-                crate::frontend::FrontendVtree::Refuted => Some((num_bigint::BigUint::from(0u32), 0)),
-            }
+            count_reduced(run, prepared.reduced, attempt.vtree, lift_pow2, window.until)
         },
     );
     let (count, peak_pairs) = counted.unwrap_or_else(|error| {
@@ -499,26 +421,45 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
          the reduction for up to {}s before Shannon split",
         window.reserve.as_secs(),
     );
+    // Arjun gets at most half the window, so the reduction cannot take the
+    // compile's share.
+    let arjun_budget = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms).min(window.reserve / 2);
+    let budget = vitri::bundle::RetryBudget::new(stage_deadline, arjun_budget).ok()?;
     let retry = FrontendRetryConfig { arjun_skip_monotone: Some(false), ..FrontendRetryConfig::default() };
-    let log = RetryLog {
-        tag: "[mc] monotone-reduction",
-        declined: "Arjun kept no reduction",
-        next: "Shannon split next",
+    let session = cx.session?;
+    let retried = match run.config.vtree_time.count(|| session.retry(budget, &retry)) {
+        Ok(Some(retried)) => retried,
+        Ok(None) => {
+            eprintln!("[mc] monotone-reduction: Arjun kept no reduction — Shannon split next");
+            return None;
+        }
+        Err(error) => {
+            eprintln!("[mc] monotone-reduction: vitri's frontend failed ({error}) — Shannon split next");
+            return None;
+        }
     };
-    let (bundle, built) = match retry_frontend_session(&run, formula, cx.session?, window, &retry, log)? {
-        ControlFlow::Break(counted) => return Some(counted),
-        ControlFlow::Continue(ready) => ready,
-    };
-    let reduced = bundle.reduced;
+    let McFrontendAttempt { preprocessed, vtree } = mc_frontend_attempt(retried, &run.config.vtree_time);
+    let reduced = preprocessed.reduced;
+    let arjun_pow2 = preprocessed.count_lift.arjun_pow2;
+    eprintln!(
+        "[mc] monotone-reduction: arjun reduced in {}ms — {}v/{}c → {}v/{}c, lift=2^{arjun_pow2}",
+        preprocessed.telemetry.arjun_ms.unwrap_or(preprocessed.telemetry.total_ms),
+        formula.num_vars(),
+        formula.clauses().len(),
+        reduced.num_vars(),
+        reduced.clauses().len(),
+    );
     // A reduction no smaller than the formula is the formula whose compile
     // just failed, and the portfolio picks its tree again; compiling it would
     // repeat that compile.
-    if reduced.num_vars() >= formula.num_vars() && reduced.clauses().len() >= formula.clauses().len() {
+    if matches!(vtree, FrontendVtree::Built(_))
+        && reduced.num_vars() >= formula.num_vars()
+        && reduced.clauses().len() >= formula.clauses().len()
+    {
         eprintln!("[mc] monotone-reduction: the reduction is no smaller — not compiling it again");
         return None;
     }
-    let attempt = attempt_from_vitri_build(reduced, built, bundle.count_lift.arjun_pow2);
-    let counted = count_attempt(&run, attempt, Some(stage_deadline));
+    let counted = count_reduced(&run, reduced, vtree, arjun_pow2, Some(stage_deadline));
     if counted.is_none() {
         eprintln!("[mc] monotone-reduction: the compile of the reduction gave up");
         release_failed_compile(run.eng);
