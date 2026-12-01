@@ -68,8 +68,8 @@ everything below is called, and nothing below calls back up. Below the stages,
 |---|---|
 | `src/run.rs` | The library's one call, `count`, with its `Input` and `Answer`. |
 | `src/cli.rs` | The command line: argument parsing, the usage text, and `run_cli`, which solves what argv asks and prints the answer. |
-| `src/driver/` | `solve`, the phase spine, the mode dispatch, the plain compile route, and the reading of a vitri bundle. |
-| `src/stage/` | The counting runners the driver dispatches to, and what they share. See below. |
+| `src/driver/` | `solve`, the phase spine, the mode dispatch, and the reading of a vitri bundle. |
+| `src/stage/` | The runners the driver dispatches to, one per mode, and what they share. See below. |
 | `src/enumeration.rs` | Counting a show set's feasible assignments with a SAT solver: the small-show sweep, projected AllSAT, and the estimates that gate them and forecast its count. |
 | `src/compile/` | `compile_cnf`, what it takes and what it returns; the bottom-up pass beneath it; and the counts the stages build on it. See below. |
 | `src/problem.rs` | The counting problem every runner works on: a formula, its show set, its weights and the domain of its answer, and the weighted count that carries whether the formula has a model. |
@@ -106,14 +106,15 @@ variables it left free — or a `GiveUp` that says why it has no diagram.
 | `marginalize.rs` | Summing levels out as the pass climbs, a projection's ∃-forget, and the shield that keeps the levels a pending forget reads. |
 | `minimize.rs` | The reductions the pass asks for, and the gate that picks one after each merge. |
 
-### The counting stages
+### The stages
 
-The driver calls one runner per counting mode, and each returns its answer
-for the driver to record.
+The driver calls one runner per mode, and each returns its answer for the
+driver to record.
 
 | file | what it holds |
 |---|---|
 | `mod.rs` | `Run`, what every stage reads: the engine, the configuration, the run's deadline, what the run sets for its compiles and where the run names the tree its main compile starts on. `run_isolated`, which a leaf compile that may panic runs under, and `count_streaming`, the component-at-a-time count the model count and the projected weighted count share. |
+| `function.rs` | The plain compile: vitri's compile preprocessing, the compile on the vtree paired with it, the bisection retry, and the expansion back to the original variables. |
 | `mc/` | The model count. The cascade: Arjun reduces the formula, the primary compile runs on the reduction, then the fallbacks, support enumeration among them, and Shannon split when they fail. The streaming compile under an explicit `--vtree`, with Shannon split behind it. One recovery orders both. |
 | `wmc.rs` | The weighted count: Arjun's reduction first, then the simplified formula. |
 | `pmc.rs` | The projected count: a first compile, show-variable conditioning when it fails, and a last compile on the time left. |

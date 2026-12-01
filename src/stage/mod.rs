@@ -1,6 +1,8 @@
-//! The counting pipelines the driver dispatches to, one module per mode, and
-//! what they share.
+//! The pipelines the driver dispatches to, one module per mode, and what
+//! they share.
 //!
+//! `function.rs` is the plain compile: vitri's compile preprocessing, the
+//! compile on the vtree paired with it, and the bisection retry behind it.
 //! `mc/` is the model count: Arjun reduces the formula, the primary compile
 //! runs on the reduction, and the fallbacks and Shannon split follow it; under
 //! an explicit `--vtree` the streaming compile runs instead. Each mode also
@@ -31,6 +33,7 @@ use crate::config::Config;
 use crate::vtree::{VtreeOptions, build_vtree, built_or_give_up, spec_family, split_components};
 
 mod conditioning;
+mod function;
 mod mc;
 mod pmc;
 mod projected;
@@ -38,6 +41,7 @@ mod pwmc;
 mod structured_count;
 mod wmc;
 
+pub(crate) use function::{run_function_bundle, run_function_compile};
 pub(crate) use mc::{run_mc_bundle, run_mc_count, run_mc_streaming};
 pub(crate) use pmc::{run_pmc_bundle, run_pmc_count};
 pub(crate) use pwmc::{run_pwmc_bundle, run_pwmc_count};
@@ -74,7 +78,7 @@ pub(crate) const RETRY_VTREE_SPEC: &str = "hypergraph-bisect:imbalance=0.40";
 /// whichever it reports; the plain compile also stops its first tree short of
 /// `deadline` once its footprint sent the allocator eager, to leave the retry
 /// time.
-pub(crate) fn bisect_retry_applies(
+fn bisect_retry_applies(
     explicit_vtree: bool,
     pick: Option<&str>,
     deadline: Option<Instant>,
