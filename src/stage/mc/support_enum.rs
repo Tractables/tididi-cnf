@@ -27,16 +27,15 @@ use vitri::cnf::CnfFormula;
 use crate::enumeration::{EnumLimits, PathEstimate, show_enum_fastpath};
 use crate::problem::ShowSet;
 
-use super::windows::{shannon_split_reserve_ms, support_enum_arjun_retry_ms};
+use super::windows::shannon_split_reserve_ms;
 
 /// How the stage treats its probe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ProbeMode {
-    /// Estimate, probe, then commit or bail on the estimate.
-    Gate,
-    /// As `Gate`, but a probe whose tally has passed the estimate hands the
-    /// stage back as [`EnumOutcome::Deferred`], so the caller can run another
-    /// fallback first and come back with [`ProbeMode::Resume`].
+    /// Estimate, probe, then commit or bail on the estimate; a probe whose
+    /// tally has passed the estimate hands the stage back as
+    /// [`EnumOutcome::Deferred`], so the caller can run another fallback
+    /// first and come back with [`ProbeMode::Resume`].
     DeferWhenDisproved,
     /// The stage was deferred: no estimate and no probe, it commits the window
     /// at once (still stopping at [`TALLY_CEILING`]).
@@ -52,15 +51,6 @@ pub(super) enum EnumOutcome {
     Stopped,
     /// The probe tallied past the estimate under [`ProbeMode::DeferWhenDisproved`].
     Deferred,
-}
-
-impl EnumOutcome {
-    pub(super) fn count(self) -> Option<num_bigint::BigUint> {
-        match self {
-            Self::Counted(count) => Some(count),
-            Self::Stopped | Self::Deferred => None,
-        }
-    }
 }
 
 /// Largest independent support the stage will enumerate over: the shared
@@ -303,9 +293,7 @@ fn run_support_enum(
             });
         };
         let mut verdict = commit_decision(est, available_ms, models);
-        if verdict.is_ok()
-            && mode == ProbeMode::DeferWhenDisproved
-            && est.mean().is_some_and(|n_hat| models as f64 > n_hat)
+        if verdict.is_ok() && est.mean().is_some_and(|n_hat| models as f64 > n_hat)
         {
             deferred.set(true);
             verdict = Err("the probe tallied past the estimate: the unreduced retry runs first");
@@ -357,41 +345,37 @@ fn run_support_enum(
     }
 }
 
-/// The stage body, shared by both fallback sites (behind the primary compile
-/// and behind the count without a reduction): plan, log, enumerate, and fold
-/// the reduction multiplier. Returns a count in the var space of the formula
-/// `reduced` was derived from — exactly what a fallback must return.
+/// The stage body, behind the compile of Arjun's kept reduction: plan, log,
+/// enumerate, and fold the reduction multiplier. Returns a count in the var
+/// space of the formula `reduced` was derived from — exactly what a fallback
+/// must return.
 pub(super) fn support_enum_stage(
     reduced: &CnfFormula,
     support: &ShowSet,
     lift_pow2: u32,
-    // Where the reduction came from, for the log ("kept reduction" / "fresh
-    // reduction").
-    site: &'static str,
     program_deadline: Option<Instant>,
     work: &crate::budget::VtreeTime,
     mode: ProbeMode,
 ) -> EnumOutcome {
-    work.budgeted(|| support_enum_within(reduced, support, lift_pow2, site, program_deadline, mode))
+    work.budgeted(|| support_enum_within(reduced, support, lift_pow2, program_deadline, mode))
 }
 
 fn support_enum_within(
     reduced: &CnfFormula,
     support: &ShowSet,
     lift_pow2: u32,
-    site: &'static str,
     program_deadline: Option<Instant>,
     mode: ProbeMode,
 ) -> EnumOutcome {
     let remaining_ms = crate::budget::left_ms(program_deadline);
     match plan_support_enum(support.len(), remaining_ms) {
         Err(why) => {
-            eprintln!("[mc] support-enumeration: skipped ({site}): {why}");
+            eprintln!("[mc] support-enumeration: skipped (kept reduction): {why}");
             EnumOutcome::Stopped
         }
         Ok(enum_wall_ms) => {
             eprintln!(
-                "[mc] support-enumeration: the compile failed ({site}) — enumerating {} support vars over the \
+                "[mc] support-enumeration: the compile failed (kept reduction) — enumerating {} support vars over the \
                  Arjun-reduced formula ({}v/{}c): probe {}s, stage ceiling {}s (model cap {}), \
                  {}s of wall left",
                 support.len(),
@@ -421,73 +405,6 @@ fn support_enum_within(
                     EnumOutcome::Stopped
                 }
             }
-        }
-    }
-}
-
-/// Obtain an independent support for the count without a reduction by
-/// re-running the anytime reducer under [`support_enum_arjun_retry_ms`].
-///
-/// Why a re-run: that count is reached whenever Arjun kept no reduction
-/// (killed at its deadline, gave up, skipped, or discarded as not smaller or
-/// non-injective), so it has no support to hand the stage. A bounded slice of
-/// the recovery window buys one.
-pub(super) fn reduce_for_support(
-    parent: &crate::config::Config,
-    form: &CnfFormula,
-    program_deadline: Option<Instant>,
-) -> Option<crate::frontend::record::ArjunReduction> {
-    let remaining_ms = crate::budget::left_ms(program_deadline);
-    let Some(budget_ms) = support_enum_arjun_retry_ms(remaining_ms) else {
-        eprintln!(
-            "[mc] support-enumeration: skipped (no kept reduction): {}s left is too little \
-             to re-run Arjun for a support",
-            remaining_ms.unwrap_or(0) / 1000,
-        );
-        return None;
-    };
-    eprintln!(
-        "[mc] support-enumeration: no kept reduction — re-running Arjun for an \
-         independent support (budget {}ms) on {}v/{}c",
-        budget_ms,
-        form.num_vars(),
-        form.clauses().len(),
-    );
-    let t = Instant::now();
-    // vitri's Arjun-only operation on the exact allowance chosen above.
-    // Simplification is deliberately disabled: this retry asks only for an
-    // independent support, which the first attempt did not keep.
-    let config = crate::frontend::request::arjun_stage(
-        parent,
-        vitri::cnf::Mode::Mc,
-        None,
-        std::time::Duration::from_millis(budget_ms),
-        vitri::config::ArjunClauseGrowth::KeepSound,
-    );
-    let reduced = parent
-        .vtree_time
-        .budgeted(|| vitri::bundle::preprocess(form, &vitri::cnf::CnfMeta::default(), &config))
-        .ok()
-        .and_then(crate::frontend::record::arjun_reduction);
-    match reduced {
-        Some(ar) => {
-            eprintln!(
-                "[mc] support-enumeration: arjun reduced in {}ms — {}v/{}c, |support|={}, lift=2^{}",
-                t.elapsed().as_millis(),
-                ar.formula.num_vars(),
-                ar.formula.clauses().len(),
-                ar.support.len(),
-                ar.lift_pow2,
-            );
-            Some(ar)
-        }
-        None => {
-            eprintln!(
-                "[mc] support-enumeration: arjun produced nothing in {}ms — Shannon split \
-                 next",
-                t.elapsed().as_millis(),
-            );
-            None
         }
     }
 }

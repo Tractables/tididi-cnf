@@ -2,20 +2,17 @@
 
 For plain (unweighted, non-projected) model counting. Module:
 `src/stage/mc/support_enum.rs`, whose module doc gives the phases and whose
-item docs give each constant's value and reason. Hooks: the primary
-compile's fallbacks in `src/stage/mc/cascade.rs`, and the count without a
-reduction in `src/stage/mc/mod.rs`.
+item docs give each constant's value and reason. Hook: the primary
+compile's fallbacks in `src/stage/mc/cascade.rs`.
 
 The stage runs only after the compile has failed, as a fallback. Behind
 the primary compile the hook tries the no-SBVA retry, then support
 enumeration, then the unreduced retry. When the probe has already tallied
 more models than the estimate, the estimate is wrong and the count unknown, so
 the unreduced retry runs first and the enumeration comes back after it, with
-no estimate and no probe, on the time the retry leaves. Behind the count
-without a reduction,
-support enumeration alone, except on a formula Arjun skipped as monotone,
-where the monotone reduction runs it on the reduction it asks Arjun for. When
-they fail, the Shannon-split recovery cascade runs.
+no estimate and no probe, on the time the retry leaves. The count without a
+reduction has no support to enumerate, so the stage does not run there. When
+the fallbacks fail, the Shannon-split recovery cascade runs.
 
 ## The problem it solves
 
@@ -84,14 +81,6 @@ The entry decision cannot be left to the deadline: the Shannon cascade behind
 the stage stops only at the program deadline, so every second an early exit
 frees goes to it, and a wrong commit that runs to the end of the window
 costs the whole window.
-
-## The count without a reduction
-
-That count is reached whenever Arjun kept no reduction — it was killed at its
-deadline, gave up, was skipped, or was discarded as not smaller or
-non-injective — so it has no support to hand the stage. The hook buys one with
-a second, tightly bounded Arjun pass on the recovery window
-(`reduce_for_support`), sized against the same `shannon_split_reserve_ms` rule.
 
 ## The same estimate as a forecast in projected counting
 

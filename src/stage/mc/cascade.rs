@@ -15,7 +15,7 @@
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use vitri::bundle::{FrontendRetryConfig, FrontendSession, StageOutcome};
+use vitri::bundle::{FrontendRetryConfig, FrontendSession};
 use vitri::cnf::CnfFormula;
 use crate::budget::not_past;
 use crate::compile::release_failed_compile;
@@ -26,12 +26,12 @@ use crate::stage::{PORTFOLIO_VTREE_SPEC, RETRY_VTREE_SPEC, Run, bisect_retry_app
 use crate::vtree::VtreeBuild;
 
 use super::windows::{
-    bisect_retry_deadline, monotone_compile_deadline, monotone_reduction_window, no_sbva_retry_window,
-    primary_compile_deadline, unreduced_retry_window,
+    bisect_retry_deadline, monotone_reduction_window, no_sbva_retry_window, primary_compile_deadline,
+    unreduced_retry_window,
 };
 use super::attempt::{attempt_from_vitri_build, attempt_on, count_attempt};
 use super::recovery::{Counted, Recovered, Route, count_with_recovery};
-use super::support_enum::{EnumOutcome, ProbeMode, reduce_for_support, support_enum_stage};
+use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
 
 /// A fallback behind the first compile: one row of [`KEPT`] or [`NOT_KEPT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +52,9 @@ enum Fallback {
     /// change Arjun's output and the tree enough to decide whether the
     /// compile fits; the route without both is the other draw.
     NoSbvaRetry,
-    /// Support enumeration over the independent support of the reduction the
-    /// cascade holds: the kept one, or the one a row before it made. Under
-    /// [`ProbeMode::Resume`], only behind an enumeration that deferred.
+    /// Support enumeration over the independent support of the kept
+    /// reduction. Under [`ProbeMode::Resume`], only behind an enumeration
+    /// that deferred.
     SupportEnum(ProbeMode),
     /// The formula the kept reduction came from, compiled as it is on the
     /// portfolio's tree. Arjun's reduction can make the diagram grow until it
@@ -69,16 +69,7 @@ enum Fallback {
     /// unless it is no smaller than the formula. The skip is the better start
     /// on most monotone formulas, whose unreduced compile answers sooner than
     /// Arjun would finish; on some, only the reduction's compile finishes.
-    /// Its window bounds every row after it.
     MonotoneReduction,
-    /// The monotone reduction again with SBVA off, on the bisection tree,
-    /// through the same frontend session, when [`arm_no_sbva_retry`] armed it
-    /// and SBVA ran in the monotone reduction.
-    MonotoneNoSbvaRetry,
-    /// On a formula Arjun did not skip as monotone, support enumeration over
-    /// the support of a fresh, tightly bounded Arjun pass
-    /// ([`reduce_for_support`]): the count without a reduction holds none.
-    FreshSupportEnum,
 }
 
 /// The fallbacks behind the first compile of Arjun's kept reduction. The
@@ -92,15 +83,9 @@ const KEPT: [Fallback; 5] = [
     Fallback::SupportEnum(ProbeMode::Resume),
 ];
 
-/// The fallbacks behind the first compile when vitri kept no reduction: the
-/// monotone reduction and the rows on what it made, or else the enumeration
-/// of a fresh reduction.
-const NOT_KEPT: [Fallback; 4] = [
-    Fallback::MonotoneReduction,
-    Fallback::MonotoneNoSbvaRetry,
-    Fallback::SupportEnum(ProbeMode::Gate),
-    Fallback::FreshSupportEnum,
-];
+/// The fallback behind the first compile when vitri kept no reduction: the
+/// monotone reduction.
+const NOT_KEPT: [Fallback; 1] = [Fallback::MonotoneReduction];
 
 /// What a row may spend: it stops at `until`, `None` when the run has no
 /// wall, and announces `reserve`.
@@ -113,25 +98,17 @@ struct Window {
 /// What the rows of one cascade read, and what a row leaves the rows after
 /// it.
 struct Cascade<'a, 's> {
-    /// The run, its wall narrowed by a row whose window bounds the rows
-    /// after it.
     run: Run<'a>,
     /// The formula the count is for.
     formula: &'a CnfFormula,
     /// Arjun's kept reduction of `formula`, which the first compile ran on.
     kept: Option<&'a ArjunReduction>,
-    /// A reduction a row made, which the rows after it count.
-    made: Option<ArjunReduction>,
-    /// Where the reduction the cascade holds came from, for the log.
-    site: &'static str,
     /// The portfolio's winner the first compile ran on, by its spec.
     pick: Option<&'a str>,
     /// The first compile's own deadline, when it was armed.
     primary_deadline: Option<Instant>,
     /// The run's input for [`Fallback::NoSbvaRetry`], when it is armed.
     no_sbva: Option<&'a NoSbvaRoute<'a>>,
-    /// Whether the no-SBVA retry is armed on what `session` reduces.
-    no_sbva_armed: bool,
     /// The frontend session that produced `formula`.
     session: Option<&'a FrontendSession<'s>>,
     /// Whether Arjun skipped `formula` as monotone.
@@ -147,20 +124,13 @@ impl<'a, 's> Cascade<'a, 's> {
             run: *run,
             formula,
             kept: None,
-            made: None,
-            site: "",
             pick: None,
             primary_deadline: None,
             no_sbva: None,
-            no_sbva_armed: false,
             session: None,
             monotone: false,
             enumerated: None,
         }
-    }
-
-    fn reduction(&self) -> Option<&ArjunReduction> {
-        self.made.as_ref().or(self.kept)
     }
 
     /// The rows of `table` in order, each that runs inside its window; the
@@ -190,7 +160,7 @@ impl Fallback {
             }
             Fallback::NoSbvaRetry => cx.no_sbva.is_some(),
             Fallback::SupportEnum(ProbeMode::Resume) => cx.enumerated == Some(EnumOutcome::Deferred),
-            Fallback::SupportEnum(_) => cx.reduction().is_some(),
+            Fallback::SupportEnum(_) => cx.kept.is_some(),
             Fallback::UnreducedRetry => cx.kept.is_some_and(|ar| {
                 let same = the_same_formula(&ar.formula, cx.formula);
                 if same {
@@ -205,8 +175,6 @@ impl Fallback {
                 !same
             }),
             Fallback::MonotoneReduction => cx.monotone,
-            Fallback::MonotoneNoSbvaRetry => cx.no_sbva_armed && cx.made.is_some(),
-            Fallback::FreshSupportEnum => !cx.monotone,
         }
     }
 
@@ -221,9 +189,7 @@ impl Fallback {
                 let reserve = until.map_or(Duration::ZERO, |until| until.saturating_duration_since(now));
                 until.is_none_or(|until| now < until).then_some(Window { until, reserve })
             }
-            Fallback::NoSbvaRetry | Fallback::MonotoneNoSbvaRetry => {
-                no_sbva_retry_window(time_limit_ms, program, now).map(reserved)
-            }
+            Fallback::NoSbvaRetry => no_sbva_retry_window(time_limit_ms, program, now).map(reserved),
             Fallback::UnreducedRetry => unreduced_retry_window(cx.primary_deadline, program, now).map(reserved),
             Fallback::MonotoneReduction => {
                 let window = monotone_reduction_window(program, now).map(reserved);
@@ -233,7 +199,7 @@ impl Fallback {
                 window
             }
             // The enumeration plans its own share of the run's wall.
-            Fallback::SupportEnum(_) | Fallback::FreshSupportEnum => Some(Window { until: program, reserve: Duration::ZERO }),
+            Fallback::SupportEnum(_) => Some(Window { until: program, reserve: Duration::ZERO }),
         }
     }
 
@@ -257,9 +223,9 @@ impl Fallback {
             }
             Fallback::NoSbvaRetry => no_sbva_retry_without_dve(&run, cx.no_sbva?, window, now),
             Fallback::SupportEnum(mode) => {
-                let ar = cx.reduction()?;
+                let ar = cx.kept?;
                 let work = &run.config.vtree_time;
-                match support_enum_stage(&ar.formula, &ar.support, ar.lift_pow2, cx.site, run.deadline, work, mode) {
+                match support_enum_stage(&ar.formula, &ar.support, ar.lift_pow2, run.deadline, work, mode) {
                     EnumOutcome::Counted(count) => Some((count, 0)),
                     ended => {
                         cx.enumerated = Some(ended);
@@ -269,22 +235,14 @@ impl Fallback {
             }
             Fallback::UnreducedRetry => unreduced_retry(cx, window, now),
             Fallback::MonotoneReduction => monotone_reduction(cx, window),
-            Fallback::MonotoneNoSbvaRetry => no_sbva_retry(&run, cx.formula, cx.session?, window, now),
-            Fallback::FreshSupportEnum => {
-                let ar = reduce_for_support(run.config, cx.formula, run.deadline)?;
-                let work = &run.config.vtree_time;
-                support_enum_stage(&ar.formula, &ar.support, ar.lift_pow2, "fresh reduction", run.deadline, work, ProbeMode::Gate)
-                    .count()
-                    .map(|count| (count, 0))
-            }
         }
     }
 
     fn answered_by(self) -> AnsweredBy {
         match self {
             Fallback::BisectRetry => AnsweredBy::BisectRetry,
-            Fallback::NoSbvaRetry | Fallback::MonotoneNoSbvaRetry => AnsweredBy::NoSbvaRetry,
-            Fallback::SupportEnum(_) | Fallback::FreshSupportEnum => AnsweredBy::SupportEnumeration,
+            Fallback::NoSbvaRetry => AnsweredBy::NoSbvaRetry,
+            Fallback::SupportEnum(_) => AnsweredBy::SupportEnumeration,
             Fallback::UnreducedRetry => AnsweredBy::UnreducedRetry,
             Fallback::MonotoneReduction => AnsweredBy::MonotoneReduction,
         }
@@ -493,44 +451,6 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Win
     Some((count >> route.simplify_pow2, peak_pairs))
 }
 
-/// [`Fallback::MonotoneNoSbvaRetry`], opened at `now`: a retry of the
-/// frontend session with SBVA off, the bisection tree, and Arjun told not to
-/// skip the monotone `formula` again. vitri owns the clause-growth discard
-/// and reports it as a decline, which leaves the formula to the enumeration.
-fn no_sbva_retry(
-    run: &Run<'_>,
-    formula: &CnfFormula,
-    session: &FrontendSession<'_>,
-    window: Window,
-    now: Instant,
-) -> Option<Counted> {
-    eprintln!(
-        "[mc] no-sbva-retry: re-reducing without SBVA and recompiling on {} \
-         for up to {}s before the fallbacks after it and Shannon split",
-        RETRY_VTREE_SPEC,
-        window.reserve.as_secs(),
-    );
-    let retry = FrontendRetryConfig {
-        arjun_sbva: Some(vitri::preprocess::ArjunSbva::Off),
-        vtree_spec: Some(RETRY_VTREE_SPEC.to_owned()),
-        arjun_skip_monotone: Some(false),
-    };
-    let log = RetryLog {
-        tag: "[mc] no-sbva-retry",
-        declined: "vitri's frontend declined",
-        next: "leaving the formula to the next fallback",
-    };
-    let (ar, built) = match retry_frontend_session(run, formula, session, window, &retry, log)? {
-        ControlFlow::Break(counted) => return Some(counted),
-        ControlFlow::Continue(ready) => ready,
-    };
-    // The attempt carries this reduction's lift, which its compile folds.
-    let attempt = attempt_from_vitri_build(ar.reduced, built, ar.count_lift.arjun_pow2);
-    let counted = count_attempt(run, attempt, window.until)?;
-    eprintln!("[mc] no-sbva-retry: counted in {}ms", now.elapsed().as_millis());
-    Some(counted)
-}
-
 /// [`Fallback::UnreducedRetry`], opened at `now`. Fires whether or not the
 /// primary deadline armed: at short limits there is no reserved tail, and the
 /// retry still has to run ahead of Shannon split rather than after it.
@@ -567,15 +487,12 @@ fn unreduced_retry(cx: &Cascade<'_, '_>, window: Window, now: Instant) -> Option
     Some(counted)
 }
 
-/// [`Fallback::MonotoneReduction`]: narrow the run's wall to `window` for the
-/// rows after it, ask the session for the reduction Arjun skipped, and
-/// compile it unless it is no smaller than the formula, stopping early
-/// enough to leave the no-SBVA retry its window when that is armed. A kept
-/// reduction stays with the cascade for the rows after it; the retry starts
-/// from the session's simplify checkpoint, so only its Arjun lift is folded.
-fn monotone_reduction(cx: &mut Cascade<'_, '_>, window: Window) -> Option<Counted> {
+/// [`Fallback::MonotoneReduction`]: ask the session for the reduction Arjun
+/// skipped, and compile it inside `window` unless it is no smaller than the
+/// formula. The retry starts from the session's simplify checkpoint, so only
+/// its Arjun lift is folded.
+fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
     let stage_deadline = window.until?;
-    cx.run.deadline = Some(stage_deadline);
     let (run, formula) = (cx.run, cx.formula);
     eprintln!(
         "[mc] monotone-reduction: Arjun skipped the monotone formula — reducing it and compiling \
@@ -592,26 +509,21 @@ fn monotone_reduction(cx: &mut Cascade<'_, '_>, window: Window) -> Option<Counte
         ControlFlow::Break(counted) => return Some(counted),
         ControlFlow::Continue(ready) => ready,
     };
-    cx.no_sbva_armed &= matches!(bundle.stages.sbva, Some(StageOutcome::Ran));
-    let ar = crate::frontend::record::arjun_reduction(bundle).expect("a kept plain-MC Arjun result carries its support");
+    let reduced = bundle.reduced;
     // A reduction no smaller than the formula is the formula whose compile
     // just failed, and the portfolio picks its tree again; compiling it would
     // repeat that compile.
-    if ar.formula.num_vars() >= formula.num_vars() && ar.formula.clauses().len() >= formula.clauses().len() {
+    if reduced.num_vars() >= formula.num_vars() && reduced.clauses().len() >= formula.clauses().len() {
         eprintln!("[mc] monotone-reduction: the reduction is no smaller — not compiling it again");
-    } else {
-        let compile_deadline =
-            monotone_compile_deadline(stage_deadline, run.config.time_limit_ms, cx.no_sbva_armed, Instant::now());
-        let attempt = attempt_from_vitri_build(ar.formula.clone(), built, ar.lift_pow2);
-        if let Some(counted) = count_attempt(&run, attempt, Some(compile_deadline)) {
-            return Some(counted);
-        }
+        return None;
+    }
+    let attempt = attempt_from_vitri_build(reduced, built, bundle.count_lift.arjun_pow2);
+    let counted = count_attempt(&run, attempt, Some(stage_deadline));
+    if counted.is_none() {
         eprintln!("[mc] monotone-reduction: the compile of the reduction gave up");
         release_failed_compile(run.eng);
     }
-    cx.made = Some(ar);
-    cx.site = "monotone reduction";
-    None
+    counted
 }
 
 /// Whether `reduction` leaves the compile `form` itself: as many variables
@@ -654,7 +566,6 @@ pub(super) fn count_primary(
     let fallbacks = || {
         Cascade {
             kept: Some(&ar),
-            site: "kept reduction",
             pick: pick.as_deref(),
             primary_deadline,
             no_sbva: no_sbva.as_ref(),
@@ -675,14 +586,13 @@ pub(super) fn count_without_reduction(
     monotone: bool,
     vtree: VtreeBuild,
     session: &FrontendSession<'_>,
-    no_sbva_armed: bool,
 ) -> Option<Recovered> {
     // Named before the compile starts, as on the primary compile, so a run
     // that gives up still says which tree it was on.
     run.announce_tree("[mc] compile: no kept reduction — compiling the simplified formula", " on ");
     let first = || count_attempt(run, attempt_from_vitri_build(formula.clone(), vtree, 0), run.deadline);
     let fallbacks = || {
-        Cascade { session: Some(session), monotone, no_sbva_armed, ..Cascade::new(run, &formula) }.run(&NOT_KEPT)
+        Cascade { session: Some(session), monotone, ..Cascade::new(run, &formula) }.run(&NOT_KEPT)
     };
     count_with_recovery(run, &formula, first, Some(&fallbacks), &Route::ALL, count_cofactor)
 }

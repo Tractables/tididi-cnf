@@ -139,7 +139,7 @@ fn run_mc_cascade(
             Some(vitri::bundle::StageOutcome::Skipped(vitri::bundle::SkipReason::Monotone))
         );
         log_arjun_unused(bundle.stages.arjun.as_ref());
-        count_without_reduction(run, bundle.reduced, monotone, primary_vtree, session, no_sbva_retry_armed)
+        count_without_reduction(run, bundle.reduced, monotone, primary_vtree, session)
     };
     let Some(Recovered { count, peak_pairs, answered_by, cascade_ms }) = recovered else {
         eprintln!("[mc] no answer: Shannon split gave up");

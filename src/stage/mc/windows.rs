@@ -4,9 +4,8 @@
 //! program deadline and the clock, so the whole window order is unit-testable
 //! without a run: the wall Shannon split is owed, the primary compile's
 //! deadline, the bisection retry's, the unreduced retry's reserve, the
-//! predicate-gated no-SBVA retry, the monotone reduction and the
-//! support-enumeration re-reduce. Keeping them together keeps two stages from
-//! carving the same wall twice.
+//! predicate-gated no-SBVA retry and the monotone reduction. Keeping them
+//! together keeps two stages from carving the same wall twice.
 
 use std::time::{Duration, Instant};
 
@@ -16,8 +15,8 @@ const MIN_RESERVE_MS: u64 = 300_000;
 
 /// The reserve rule: the wall a fallback always leaves Shannon split behind
 /// it, out of `remaining_ms`: a quarter, and never less than
-/// [`MIN_RESERVE_MS`]. The support-enumeration stage, the support hunt ahead
-/// of it and the unreduced retry all carve against it.
+/// [`MIN_RESERVE_MS`]. The support-enumeration stage, the unreduced retry and
+/// the monotone reduction carve against it.
 pub(super) fn shannon_split_reserve_ms(remaining_ms: u64) -> u64 {
     MIN_RESERVE_MS.max(remaining_ms / 4)
 }
@@ -28,36 +27,11 @@ fn after_shannon_reserve(left: Duration) -> Duration {
     left.saturating_sub(Duration::from_millis(shannon_split_reserve_ms(left.as_millis() as u64)))
 }
 
-/// Wall floor below which the count without a reduction will not spend any of
-/// the recovery window looking for a support. Above it the retry is
-/// affordable; below it Shannon split keeps the whole window.
-const SUPPORT_MIN_REMAINING_MS: u64 = 1_800_000;
-
-/// Ceiling on that retry, whatever the wall.
-const SUPPORT_ARJUN_MAX_MS: u64 = 600_000;
-
 /// Below this a fallback that reduces again, the no-SBVA retry or the
 /// monotone reduction, is not entered at all. The stage has to run a whole
 /// Arjun reduce (its own floor is 5 s), build a vtree and compile; under half
 /// a minute it can only take wall away from the stages that follow it.
 const REDUCE_RETRY_MIN_WINDOW: Duration = Duration::from_secs(30);
-
-/// Budget for re-running Arjun when the count runs without a reduction, or
-/// `None` when it must not try at all. Pure, so the arithmetic is
-/// unit-testable.
-///
-/// Carves against the same reserve rule the stage itself uses — the one
-/// [`shannon_split_reserve_ms`] defines, not a second copy of it — and then takes at
-/// most a third of what is left, capped at [`SUPPORT_ARJUN_MAX_MS`], so a retry
-/// can never leave the stage behind it too little wall to clear its own entry bar.
-pub(super) fn support_enum_arjun_retry_ms(remaining_ms: Option<u64>) -> Option<u64> {
-    let remaining = remaining_ms?;
-    if remaining < SUPPORT_MIN_REMAINING_MS {
-        return None;
-    }
-    let available = remaining.saturating_sub(shannon_split_reserve_ms(remaining));
-    Some(SUPPORT_ARJUN_MAX_MS.min(available / 3))
-}
 
 /// Wall reserved at the end of the run for the unreduced retry's from-scratch
 /// compile of the unreduced formula: [`primary_compile_deadline`] caps the
@@ -173,9 +147,9 @@ const NO_SBVA_RETRY_RESERVE_FRAC: f64 = 0.25;
 
 /// What the no-SBVA retry wants: [`NO_SBVA_RETRY_RESERVE_FRAC`] of the
 /// declared wall. [`no_sbva_retry_window`] caps it at what remains, and
-/// [`primary_compile_deadline`] and [`monotone_compile_deadline`] carve it
-/// out of the compile ahead of the retry when the retry is armed, so a
-/// compile that runs to its deadline still leaves the stage its share.
+/// [`primary_compile_deadline`] carves it out of the compile ahead of the
+/// retry when the retry is armed, so a compile that runs to its deadline
+/// still leaves the stage its share.
 fn no_sbva_retry_want(total_ms: u64) -> Duration {
     Duration::from_millis((total_ms as f64 * NO_SBVA_RETRY_RESERVE_FRAC) as u64)
 }
@@ -220,24 +194,6 @@ pub(super) fn monotone_reduction_window(
     };
     let window = after_shannon_reserve(program.saturating_duration_since(now));
     (window >= REDUCE_RETRY_MIN_WINDOW).then_some(window)
-}
-
-/// Where the monotone reduction's compile stops: the stage's deadline, less
-/// [`no_sbva_retry_want`] when the no-SBVA retry behind it is armed
-/// (`no_sbva`) and that is still after `now`.
-pub(super) fn monotone_compile_deadline(
-    stage_deadline: Instant,
-    time_limit_ms: Option<u64>,
-    no_sbva: bool,
-    now: Instant,
-) -> Instant {
-    match time_limit_ms {
-        Some(total_ms) if no_sbva => stage_deadline
-            .checked_sub(no_sbva_retry_want(total_ms))
-            .filter(|&at| at > now)
-            .unwrap_or(stage_deadline),
-        _ => stage_deadline,
-    }
 }
 
 #[cfg(test)]

@@ -1,33 +1,6 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-#[test]
-fn no_retry_without_a_deadline_or_below_the_floor() {
-    assert_eq!(support_enum_arjun_retry_ms(None), None);
-    assert_eq!(support_enum_arjun_retry_ms(Some(1_799_999)), None);
-}
-
-#[test]
-fn retry_is_capped_at_the_ceiling_on_a_full_wall() {
-    // 3_600_000 left ⇒ reserve 900k ⇒ available 2_700_000 ⇒ /3 = 900k, capped.
-    assert_eq!(
-        support_enum_arjun_retry_ms(Some(3_600_000)),
-        Some(SUPPORT_ARJUN_MAX_MS)
-    );
-}
-
-#[test]
-fn retry_at_the_floor_still_leaves_the_stage_its_entry_bar() {
-    // 1_800_000 left ⇒ reserve 450k ⇒ available 1_350_000 ⇒ /3 = 450k.
-    let budget = support_enum_arjun_retry_ms(Some(1_800_000)).unwrap();
-    assert_eq!(budget, 450_000);
-    // After the retry the stage plans against what is left, and must still
-    // clear its own 600s enumeration-window bar.
-    let after = 1_800_000 - budget;
-    let enum_wall = after - super::shannon_split_reserve_ms(after);
-    assert!(enum_wall >= 600_000, "stage would be starved: {enum_wall}");
-}
-
 // `unreduced_retry_window` sizes the unreduced retry's window. Four regimes:
 // armed (what is left less the Shannon split reserve, floored at the
 // reserved tail), short-window (remaining/4), sub-2s tail (None),

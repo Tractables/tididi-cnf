@@ -65,12 +65,12 @@ fn the_monotone_reduction_compiles_the_reduction_arjun_skipped() {
 }
 
 /// Arjun leaves a four by four product as it is, and a reduction no smaller
-/// than the formula is not compiled again: support enumeration over its
-/// independent support answers instead.
+/// than the formula is not compiled again: the fallbacks leave the formula
+/// to Shannon split.
 #[test]
 fn a_reduction_no_smaller_than_the_formula_is_not_compiled_again() {
-    let (want, counted) = count_a_monotone_product(4);
-    assert_eq!(counted, Some((want, crate::output::AnsweredBy::SupportEnumeration)));
+    let (_, counted) = count_a_monotone_product(4);
+    assert_eq!(counted, None);
 }
 
 /// The bisection retry's row alone, behind a first compile on `pick` that
