@@ -377,8 +377,7 @@ where
 /// Logs the recovery event to stderr, then
 /// [`release_failed_compile`](crate::compile::release_failed_compile) gives
 /// back the panicked parent's apply scratch and dirty pages before child
-/// compiles begin allocating; the decay setting stays with the pressure check
-/// in `crate::mem`.
+/// compiles begin allocating.
 ///
 /// It logs the [`HeapStats`](crate::mem::HeapStats) (`allocated` / `mapped` /
 /// `retained`) before and after the purge, with the mallctl return code:

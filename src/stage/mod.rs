@@ -78,8 +78,8 @@ pub(crate) const RETRY_VTREE_SPEC: &str = "hypergraph-bisect:imbalance=0.40";
 /// refused in the final reduction ([`crate::compile::GiveUp::OutOfMemory`]).
 /// Where the compile ran to `deadline`, time left means it ran out of memory,
 /// whichever it reports; the plain compile also stops its first tree short of
-/// `deadline` once its footprint sent the allocator eager, to leave the retry
-/// time.
+/// `deadline` once its footprint nears the address-space limit, to leave the
+/// retry time.
 fn bisect_retry_applies(
     explicit_vtree: bool,
     pick: Option<&str>,

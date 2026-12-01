@@ -3,17 +3,19 @@
 //! Two readings, both process-wide and refreshed by an `epoch.advance()`
 //! first. `mapped_bytes` (`stats.mapped + stats.retained`) is the address
 //! space that `RLIMIT_AS`, lowered for a run by its memory limit, charges; the
-//! library's memory hooks and the recovery log read it. [`HeapStats`] splits
-//! it into the bytes in use and the pages held for reuse, which a purge
-//! returns, and adds `stats.allocated`, the live working set. The
+//! recovery log reads it. `in_use_bytes` leaves out the pages held for reuse,
+//! which a purge returns; the library's memory hook reads it. [`HeapStats`]
+//! has both, and `stats.allocated`, the live working set. The
 //! per-thread `thread.allocated` counters are not used: a buffer allocated on
 //! one thread and freed on another inflates the first thread's net figure
 //! without bound.
 //!
-//! A read is costly, nearly all of it in `epoch.advance`, so the library's
-//! per-apply checks go through the throttle in `preflight_alloc_decay_check`,
-//! and no check runs per node.
+//! A read is costly, nearly all of it in `epoch.advance`: the library reads
+//! the room when it prices a conjunction level or grows a buffer, never per
+//! node.
 //!
+//! The global allocator is jemalloc behind [`PurgeOnRefusal`], which returns
+//! the held pages and asks once more when the kernel refuses a mapping.
 //! Nothing may panic inside `GlobalAlloc::alloc`: `__rust_alloc` is
 //! `#[rustc_nounwind]`. A refused allocation panics at its call site through
 //! Rust's default handler instead, which is what lets the model count's
@@ -22,6 +24,7 @@
 use tikv_jemalloc_ctl::{epoch, epoch_mib, raw, stats};
 use tikv_jemalloc_ctl::stats::{allocated_mib, mapped_mib, retained_mib};
 
+use std::alloc::GlobalAlloc;
 use std::cell::Cell;
 
 use crate::MIB;
@@ -42,11 +45,55 @@ thread_local! {
 }
 
 #[global_allocator]
-static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static ALLOC: PurgeOnRefusal = PurgeOnRefusal(tikv_jemallocator::Jemalloc);
 
-/// jemalloc startup config: `retain:false` + decay disabled (lazy mode).
+/// jemalloc, which on a refused request returns the pages it holds
+/// ([`purge_all_arenas`]) and asks once more. The kernel refusing a mapping
+/// under `RLIMIT_AS` is the one event that needs the held pages back, so
+/// nothing polls the footprint.
+pub(crate) struct PurgeOnRefusal(tikv_jemallocator::Jemalloc);
+
+/// The request again, after a purge: the slow path of [`PurgeOnRefusal`].
+/// Neither the purge nor this allocates or panics.
+#[cold]
+#[inline(never)]
+fn after_purge(again: impl FnOnce() -> *mut u8) -> *mut u8 {
+    let _ = purge_all_arenas();
+    again()
+}
+
+// Safety: every method forwards to jemalloc's with the caller's arguments; a
+// null from it is followed by a purge and the same call once more, which is
+// what a caller of a refused request would see from jemalloc alone, or a
+// valid allocation.
+unsafe impl GlobalAlloc for PurgeOnRefusal {
+    #[inline]
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { self.0.alloc(layout) };
+        if p.is_null() { after_purge(|| unsafe { self.0.alloc(layout) }) } else { p }
+    }
+
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { self.0.alloc_zeroed(layout) };
+        if p.is_null() { after_purge(|| unsafe { self.0.alloc_zeroed(layout) }) } else { p }
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        unsafe { self.0.dealloc(ptr, layout) }
+    }
+
+    #[inline]
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        let p = unsafe { self.0.realloc(ptr, layout, new_size) };
+        if p.is_null() { after_purge(|| unsafe { self.0.realloc(ptr, layout, new_size) }) } else { p }
+    }
+}
+
+/// jemalloc startup config: `retain:false`, and freed pages kept for reuse.
 ///
-/// **`retain:false`** — freed chunks are munmap'd instead of parked in the
+/// **`retain:false`**: freed chunks are munmap'd instead of parked in the
 /// retained pool. Under `ulimit -v` (set by `--mem-limit-mb`, or by whatever
 /// starts the process), retained chunks count against VSZ but cannot be
 /// reused for fresh allocations that exceed jemalloc's per-arena
@@ -54,18 +101,12 @@ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 /// in the address-space budget until process exit, leaving the recovery
 /// cascade no room for its cofactors.
 ///
-/// **`dirty_decay_ms:-1,muzzy_decay_ms:-1`** — never purge dirty pages on a
-/// timer; keep them in the arena for reuse. The apply/contract cycle frees
-/// and reallocates level-sized buffers constantly, and pages handed back to
-/// the OS are faulted in again: with zero decay a large compile spends much
-/// of its time in the kernel. A short timed decay does not help, since the
-/// freed pages come back into use later than it keeps them. Cost:
-/// `mapped+retained` tracks the high-water mark instead of live bytes, and
-/// the held pages count against `RLIMIT_AS`. [`preflight_alloc_decay_check`]
-/// switches to eager reclamation ([`reclaim_eagerly`]) when `mapped_bytes()`
-/// reaches [`LAZY_FLIP_FRAC`] of `RLIMIT_AS`. The OOM-recovery cascade
-/// (`stage/mc/recovery.rs`) purges after every failed compile and leaves the
-/// decay setting as it is.
+/// **`dirty_decay_ms:-1,muzzy_decay_ms:-1`**: never purge on a timer; keep
+/// freed pages in the arena for reuse. The apply/contract cycle frees and
+/// reallocates level-sized buffers constantly, and pages handed back to the
+/// OS are faulted in again. The held pages count against `RLIMIT_AS`, so the
+/// library reads its room through [`in_use_bytes`], which leaves them out,
+/// and [`PurgeOnRefusal`] returns them when the kernel refuses a mapping.
 #[allow(non_upper_case_globals)]
 #[unsafe(export_name = "_rjem_malloc_conf")]
 // Safety: jemalloc reads `malloc_conf` as a thin `const char *` (a `&[u8]`
@@ -80,134 +121,17 @@ pub(crate) static malloc_conf: Option<&'static libc::c_char> = Some(unsafe {
     U { x: &b"retain:false,dirty_decay_ms:-1,muzzy_decay_ms:-1\0"[0] }.y
 });
 
-/// One-way latch: `true` once the process has switched from lazy page
-/// reclamation (startup `dirty_decay_ms:-1`) to eager (`decay 0` + purge).
-/// Set by [`reclaim_eagerly`], so the pressure check below makes the mallctl
-/// writes once.
-static EAGER_DECAY_LATCHED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+/// The share of the address-space limit at which a plain compile past its
+/// retry cut stops there ([`footprint_near_limit`]).
+const RETRY_CUT_FOOTPRINT: f64 = 0.60;
 
-/// Whether the allocator has gone eager: the run's footprint reached
-/// [`LAZY_FLIP_FRAC`] of its address-space limit.
-pub(crate) fn eager_decay_latched() -> bool {
-    EAGER_DECAY_LATCHED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Fraction of `RLIMIT_AS` at which lazy decay switches to eager.
-///
-/// Lazy decay keeps freed pages for reuse, which saves page faults at the
-/// cost of a larger footprint, so the switch comes only once the footprint
-/// nears the cap. Purging once at the line and leaving decay lazy afterwards
-/// is not enough: the allocator then refuses requests that the switch lets
-/// through.
-const LAZY_FLIP_FRAC: f64 = 0.60;
-
-thread_local! {
-    /// Bytes of tracked capacity growth since this thread last did a real
-    /// (mapped vs rlimit) pressure read, plus `LAZY_POLL_CHARGE` per
-    /// request-0 heartbeat poll. Bounds flip overshoot to
-    /// `LAZY_CHECK_STEP` per thread without paying an epoch advance on
-    /// every realloc or every apply entry.
-    static LAZY_CHECK_ACCUM: Cell<u64> = const { Cell::new(0) };
-}
-
-/// Tracked-growth bytes between real pressure reads (per thread).
-const LAZY_CHECK_STEP: u64 = 64 * MIB;
-
-/// Upper bound on consecutive request-0 heartbeat polls that may pass without
-/// a real pressure read, when no sized allocation request intervenes.
-///
-/// A real read is dominated by jemalloc's `epoch.advance`. The worst case is a
-/// run of very many small component compiles, each entering several applies:
-/// a read per entry costs a visible share of each compile's wall, and one per
-/// this many polls makes it negligible. A larger bound buys little and
-/// stretches the time to notice the flip.
-const LAZY_POLLS_PER_CHECK: u64 = 64;
-
-/// Notional growth charged to a request-0 poll so that polls and sized
-/// requests share the one accumulator instead of needing a second throttle:
-/// [`LAZY_POLLS_PER_CHECK`] polls alone reach the step, and genuine allocation
-/// growth reaches it sooner.
-const LAZY_POLL_CHARGE: u64 = LAZY_CHECK_STEP / LAZY_POLLS_PER_CHECK;
-
-/// Pure throttle decision for [`preflight_alloc_decay_check`], factored out so
-/// the bound on polls-between-real-reads is unit-testable without touching
-/// process-global jemalloc state.
-///
-/// Given the per-thread accumulator (tracked growth since this thread's last
-/// real read) and a pending request, returns `(new_accum, due)`:
-///
-/// * `request_bytes >= LAZY_CHECK_STEP` — a single request big enough to move
-///   the needle on its own: always due, accumulator untouched (the request is
-///   not "growth since the last read", it is the read's reason to happen).
-/// * `request_bytes == 0` — a heartbeat poll, which the library makes once per
-///   top-level apply through the reclaim hook `driver::solve_on` installs:
-///   charged `LAZY_POLL_CHARGE`, so at most `LAZY_POLLS_PER_CHECK`
-///   consecutive polls can pass without a real read.
-///   They must not bypass the throttle: on a workload of many tiny applies the
-///   polls alone cost a measurable slice of the window.
-/// * otherwise — charged its own byte count.
-fn lazy_check_due(accum: u64, request_bytes: u64) -> (u64, bool) {
-    if request_bytes >= LAZY_CHECK_STEP {
-        return (accum, true);
-    }
-    let charge = if request_bytes == 0 { LAZY_POLL_CHARGE } else { request_bytes };
-    let n = accum.saturating_add(charge);
-    if n >= LAZY_CHECK_STEP { (0, true) } else { (n, false) }
-}
-
-/// Pressure check for the lazy-decay startup mode, callable *before* a
-/// large allocation. Once jemalloc's `mapped+retained` (plus the pending
-/// request) crosses `LAZY_FLIP_FRAC` of `RLIMIT_AS`, permanently switch
-/// to eager reclamation ([`reclaim_eagerly`]). The purge runs before the
-/// caller's `try_reserve`, so dirty pages are returned to the OS before the
-/// kernel charges the new request against `RLIMIT_AS`.
-///
-/// Why flip below the cap: the library's growth-mode headroom check,
-/// installed as a memory hook in `driver::solve_on`, reads `mapped_bytes()`
-/// as the address space in use, and the held pages really are charged against
-/// `RLIMIT_AS`. Below the line the held pages only shrink that headroom; past
-/// it, zero decay keeps the number close to the live footprint while the cap
-/// approaches. Between two real reads `mapped+retained` can pass the line,
-/// which the room above it absorbs.
-///
-/// Every entry, sized request or heartbeat poll, goes through the per-thread
-/// throttle `lazy_check_due` first. No-op once latched, and inert when
-/// `RLIMIT_AS` is unlimited (nothing to protect; lazy mode is strictly
-/// better).
-#[inline]
-pub(crate) fn preflight_alloc_decay_check(request_bytes: u64) {
-    use std::sync::atomic::Ordering;
-    if EAGER_DECAY_LATCHED.load(Ordering::Relaxed) {
-        return;
-    }
-    let due = LAZY_CHECK_ACCUM.with(|c| {
-        let (next, due) = lazy_check_due(c.get(), request_bytes);
-        c.set(next);
-        due
-    });
-    if !due {
-        return;
-    }
-    let Some(limit) = rlimit_as_bytes() else { return };
-    let threshold = (limit as f64 * LAZY_FLIP_FRAC) as u64;
-    let mapped = mapped_bytes();
-    if mapped.saturating_add(request_bytes) >= threshold {
-        eprintln!(
-            "[mem] mapped+retained {} MiB (+{} MiB pending) ≥ {}% of rlimit_as {} MiB — switching jemalloc to eager decay",
-            mapped / MIB,
-            request_bytes / MIB,
-            (LAZY_FLIP_FRAC * 100.0) as u64,
-            limit / MIB,
-        );
-        let reclaimed = reclaim_eagerly();
-        eprintln!(
-            "[mem] decay flip: {:?} mapped+retained {} → {} MiB",
-            reclaimed,
-            mapped / MIB,
-            mapped_bytes() / MIB,
-        );
-    }
+/// Whether [`mapped_bytes`], held pages included, has reached
+/// [`RETRY_CUT_FOOTPRINT`] of the address-space limit; `false` with no
+/// limit. A plain compile past its
+/// retry cut stops there once this holds, leaving the retry the time after
+/// it.
+pub(crate) fn footprint_near_limit() -> bool {
+    rlimit_as_bytes().is_some_and(|limit| mapped_bytes() as f64 >= limit as f64 * RETRY_CUT_FOOTPRINT)
 }
 
 /// Force jemalloc to purge all unused dirty pages from every initialized
@@ -246,70 +170,6 @@ pub(crate) fn purge_all_arenas() -> Result<(), libc::c_int> {
         return Err(rc);
     }
     Ok(())
-}
-
-/// Switch jemalloc to eager reclamation for the rest of the process: future
-/// frees give their pages back at once ([`set_decay_zero`]), and the pages
-/// already dirty go back now ([`purge_all_arenas`]).
-///
-/// Best-effort, like both halves: `Err` carries the first mallctl failure.
-fn reclaim_eagerly() -> Result<(), libc::c_int> {
-    let decay = set_decay_zero();
-    let purge = purge_all_arenas();
-    decay.and(purge)
-}
-
-/// Set `dirty_decay_ms` and `muzzy_decay_ms` to zero across every
-/// initialized arena, so jemalloc reclaims dirty/muzzy pages immediately
-/// instead of holding them indefinitely (startup config is decay disabled —
-/// see [`malloc_conf`]).
-///
-/// Also latches `EAGER_DECAY_LATCHED` so [`preflight_alloc_decay_check`]
-/// becomes a no-op afterwards, and sets the default that arenas created
-/// later start from.
-///
-/// Best-effort: returns `Ok(())` on success, `Err(_)` if either mallctl
-/// write fails.
-fn set_decay_zero() -> Result<(), libc::c_int> {
-    EAGER_DECAY_LATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
-    // The default arenas created after this call start from. The per-arena
-    // loop below reaches only arenas that already exist; a later one would
-    // otherwise start from the `malloc_conf` default, which is lazy (-1), and
-    // never purge.
-    // Safety: `arenas.dirty_decay_ms` / `arenas.muzzy_decay_ms` are
-    // documented rw `ssize_t` controls; `0` is a valid POD write value.
-    unsafe {
-        let _ = raw::write(b"arenas.dirty_decay_ms\0", 0 as libc::ssize_t);
-        let _ = raw::write(b"arenas.muzzy_decay_ms\0", 0 as libc::ssize_t);
-    }
-    // Per-arena writes. Unlike `arena.<i>.purge`, the decay-ms controls
-    // do not accept `MALLCTL_ARENAS_ALL` — jemalloc's handler does a plain
-    // `arena_get(arena_ind)`, gets `NULL` for the sentinel, and returns
-    // `EFAULT`. Loop over `arenas.narenas` instead, skipping
-    // uninitialized arenas (their write fails with `EFAULT` — harmless;
-    // they inherit the `arenas.*` defaults written above when created).
-    // Safety: `arenas.narenas` is a documented read-only `unsigned`
-    // control; the per-arena strings are valid null-terminated controls
-    // and `0: ssize_t` is the documented POD write value.
-    let narenas: u32 = unsafe { raw::read(b"arenas.narenas\0") }.map_err(|_| libc::ENOENT)?;
-    let mut dirty_mib = [0usize; 3];
-    let mut muzzy_mib = [0usize; 3];
-    raw::name_to_mib(b"arena.0.dirty_decay_ms\0", &mut dirty_mib).map_err(|_| libc::ENOENT)?;
-    raw::name_to_mib(b"arena.0.muzzy_decay_ms\0", &mut muzzy_mib).map_err(|_| libc::ENOENT)?;
-    let mut wrote_any = false;
-    for i in 0..narenas as usize {
-        dirty_mib[1] = i;
-        muzzy_mib[1] = i;
-        // Safety: well-formed MIBs from `name_to_mib` with a valid arena
-        // index substituted; `0: ssize_t` is the documented write type.
-        let ok = unsafe {
-            let d = raw::write_mib::<libc::ssize_t>(&dirty_mib, 0).is_ok();
-            let m = raw::write_mib::<libc::ssize_t>(&muzzy_mib, 0).is_ok();
-            d && m
-        };
-        wrote_any |= ok;
-    }
-    if wrote_any { Ok(()) } else { Err(libc::EFAULT) }
 }
 
 /// The thread's cached jemalloc MIB, looked up by name on first use.
@@ -368,6 +228,14 @@ fn read_mapped_retained() -> (u64, u64) {
 pub(crate) fn mapped_bytes() -> u64 {
     let (m, r) = read_mapped_retained();
     m.saturating_add(r)
+}
+
+/// The address space less the pages held for reuse: what a purge would
+/// leave of [`mapped_bytes`]. The library's memory hook reads it, so the room
+/// it sees does not depend on when the pages go back.
+pub(crate) fn in_use_bytes() -> u64 {
+    let (m, r) = read_mapped_retained();
+    m.saturating_add(r).saturating_sub(held_since_advance())
 }
 
 /// The MIB of `stats.arenas.<i>.<name>` with `i` the merged figure of every
@@ -498,9 +366,10 @@ pub(crate) fn limit_address_space(mb: u64) -> Result<AddressSpaceLimit, crate::E
 ///
 /// This is the run's own equivalent of `ulimit -v`. Its purpose is to make a
 /// memory ceiling *visible* to the solver's memory-adaptive machinery, all of
-/// which keys off [`rlimit_as_bytes`] (a `getrlimit` syscall): the lazy→eager
-/// arena-decay flip in this module and the library's growth-mode headroom
-/// check (installed as a memory hook in `driver::solve_on`). Under a cgroup memory limit the real cap is
+/// which keys off [`rlimit_as_bytes`] (a `getrlimit` syscall): the plain
+/// compile's retry cut ([`footprint_near_limit`]), the library's growth-mode headroom check
+/// (installed as a memory hook in `driver::solve_on`), and the bail projection
+/// in `stage/mc/recovery.rs`. Under a cgroup memory limit the real cap is
 /// enforced out-of-band and is *invisible* to `getrlimit`, so without this
 /// call those mechanisms stay inert and a bloating compile drives the whole
 /// process into an OOM-kill instead of Shannon-splitting. Mirroring the cgroup

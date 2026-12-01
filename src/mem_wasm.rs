@@ -6,13 +6,10 @@
 //! memory hooks and the recovery cascade compile unchanged and stay inert, as
 //! they do natively without a limit.
 
-/// There is no limit to approach, so the allocator never goes eager.
-pub(crate) fn eager_decay_latched() -> bool {
+/// There is no limit to approach.
+pub(crate) fn footprint_near_limit() -> bool {
     false
 }
-
-/// Nothing to check: there is no limit to approach.
-pub(crate) fn preflight_alloc_decay_check(_request_bytes: u64) {}
 
 /// There are no arenas to purge: always `ENOSYS`.
 pub(crate) fn purge_all_arenas() -> Result<(), libc::c_int> {
@@ -22,6 +19,11 @@ pub(crate) fn purge_all_arenas() -> Result<(), libc::c_int> {
 /// The size of the module's linear memory, the address space it holds.
 pub(crate) fn mapped_bytes() -> u64 {
     (std::arch::wasm32::memory_size::<0>() as u64) * 65536
+}
+
+/// All of [`mapped_bytes`]: nothing is known to be held.
+pub(crate) fn in_use_bytes() -> u64 {
+    mapped_bytes()
 }
 
 /// The heap counters, with [`mapped_bytes`] as `mapped`. The allocator

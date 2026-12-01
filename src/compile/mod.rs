@@ -86,9 +86,9 @@ pub(crate) struct CompileRun<'a> {
     /// deadline and hashes each compile's input; `None`
     /// records nothing.
     pub(crate) work: Option<&'a crate::budget::VtreeTime>,
-    /// The instant from which the compile stops at its next vtree node once
-    /// the allocator has gone eager ([`crate::mem::eager_decay_latched`]),
-    /// its later nodes' applies cut there too, so that a retry gets the time
+    /// The instant after which the compile stops at its next vtree node once
+    /// its footprint nears the address-space limit
+    /// ([`crate::mem::footprint_near_limit`]), so that a retry gets the time
     /// after it; `None` runs to the deadline.
     pub(crate) retry_cut: Option<std::time::Instant>,
 }
@@ -291,10 +291,9 @@ impl Released {
 /// the engine's retained apply scratch (`Engine::clear_scratch`: the sparse
 /// workspace and level pools the failure left pinned at full capacity), freed
 /// first so the purge can advise its pages away, and the allocator's dirty
-/// pages, which the purge ([`crate::mem::purge_all_arenas`]) returns. The
-/// decay setting is left to the pressure check in `crate::mem`, so the
-/// compiles that follow keep their freed pages for reuse until the footprint
-/// nears the address-space cap. Every compile that follows a failed one on
+/// pages, which the purge ([`crate::mem::purge_all_arenas`]) returns so the
+/// next compile does not meet them as a refused mapping. Every
+/// compile that follows a failed one on
 /// the same engine runs this first: the model count's fallbacks and Shannon
 /// split, and the plain compile's retry on a second vtree.
 pub(crate) fn release_failed_compile(eng: &Engine) -> Released {

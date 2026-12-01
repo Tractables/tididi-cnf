@@ -115,9 +115,10 @@ fn compile_attempt(run: &Run<'_>, attempt: CompileFrontendAttempt) -> Result<Com
 /// formula the pick compiles is never touched. A diagram can also outgrow
 /// the pick without an apply being refused (the implied clauses vitri adds
 /// change which are), running the compile to the wall and leaving the retry
-/// no time. So where the retry applies, a first compile whose footprint has
-/// sent the allocator eager stops once [`RETRY_RESERVE`] of the time left at
-/// its start remains, and that stop gets the retry. The retry runs to the
+/// no time. So where the retry applies, a first compile whose footprint nears
+/// the address-space limit ([`crate::mem::footprint_near_limit`]) stops once
+/// [`RETRY_RESERVE`] of the time left at its start remains, and that stop
+/// gets the retry. The retry runs to the
 /// run's wall, and a retry that gives up is the run's
 /// give-up: the circuit is the answer, so there is no cheaper stage to fall
 /// back to.
@@ -144,15 +145,15 @@ fn compile_with_retry(
 }
 
 /// The share of the time left when the plain compile starts on the
-/// portfolio's pick that the pick leaves for the bisection retry once the
-/// allocator has gone eager.
+/// portfolio's pick that the pick leaves for the bisection retry once its
+/// footprint nears the address-space limit.
 const RETRY_RESERVE: f64 = 0.25;
 
 /// The retry cut ([`CompileRun::retry_cut`]) of the plain compile on its
 /// first tree, which starts at `now`: [`RETRY_RESERVE`] of the time left
 /// before the run's `deadline`, when a `retry` follows a give-up and there
-/// is a deadline. The compile stops at the cut only once the allocator has
-/// gone eager; before that it runs to the deadline.
+/// is a deadline. Past the cut the compile stops once its footprint nears the
+/// address-space limit; until then it runs to the deadline.
 fn retry_cut(retry: bool, deadline: Option<Instant>, now: Instant) -> Option<Instant> {
     let deadline = deadline.filter(|_| retry)?;
     Some(deadline - deadline.saturating_duration_since(now).mul_f64(RETRY_RESERVE))

@@ -220,12 +220,14 @@ fn compile_pass(
     Ok(Compiled { diagram, forgotten: state.forgotten.len(), peak_pairs: state.peak_size })
 }
 
-/// The deadline of the pass's next vtree node: the compile's own, or its
-/// retry cut ([`super::CompileRun::retry_cut`]) once the allocator has gone
-/// eager.
+/// The deadline of the pass's next vtree node: the compile's own, or, once
+/// its retry cut ([`super::CompileRun::retry_cut`]) has passed and its
+/// footprint nears the address-space limit, the cut.
 fn step_deadline(job: CompileJob<'_>) -> Option<std::time::Instant> {
     match job.run.retry_cut {
-        Some(cut) if crate::mem::eager_decay_latched() => Some(job.deadline.map_or(cut, |deadline| deadline.min(cut))),
+        Some(cut) if std::time::Instant::now() >= cut && crate::mem::footprint_near_limit() => {
+            Some(job.deadline.map_or(cut, |deadline| deadline.min(cut)))
+        }
         _ => job.deadline,
     }
 }

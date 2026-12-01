@@ -144,9 +144,8 @@ fn unrecorded(error: Error) -> Failure {
 /// the binary both come through here.
 ///
 /// The run is one shared execution context: nested limit guards and all
-/// component compiles use the same meters and recycled buffers. The
-/// allocator's reclamation mode (`crate::mem`) is process-wide and stays eager
-/// once a run switches it. The run's memory limit lowers the process's
+/// component compiles use the same meters and recycled buffers. The run's
+/// memory limit lowers the process's
 /// address-space limit before the instance is read, so every route runs under
 /// it, and puts the limit back when the run returns.
 pub(crate) fn solve(
@@ -173,10 +172,10 @@ fn solve_on(
     // every compile sees real address-space pressure.
     let _mem_pressure = eng.limits().edit(|s| {
         s.with_memory_hooks(tididi::limits::MemoryHooks::new(
-            crate::mem::preflight_alloc_decay_check,
-            crate::mem::mapped_bytes,
+            |_| {},
+            crate::mem::in_use_bytes,
             crate::mem::rlimit_as_bytes,
-            || crate::mem::preflight_alloc_decay_check(0),
+            || {},
         ))
     });
 

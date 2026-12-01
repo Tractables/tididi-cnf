@@ -1,65 +1,5 @@
-use super::{lazy_check_due, purge_all_arenas, rlimit_as_new_soft, HeapStats, LAZY_CHECK_STEP, LAZY_POLLS_PER_CHECK, LAZY_POLL_CHARGE};
+use super::{in_use_bytes, mapped_bytes, purge_all_arenas, rlimit_as_new_soft, set_rlimit_as_bytes, HeapStats};
 use crate::MIB;
-
-/// Drive a sequence of requests through the pure throttle, returning the
-/// number of real reads it would trigger and the longest run of
-/// consecutive throttled (non-reading) calls.
-fn replay(requests: impl IntoIterator<Item = u64>) -> (usize, usize) {
-    let mut accum = 0u64;
-    let mut reads = 0usize;
-    let mut run = 0usize;
-    let mut worst_run = 0usize;
-    for r in requests {
-        let (next, due) = lazy_check_due(accum, r);
-        accum = next;
-        if due {
-            reads += 1;
-            run = 0;
-        } else {
-            run += 1;
-            worst_run = worst_run.max(run);
-        }
-    }
-    (reads, worst_run)
-}
-
-#[test]
-fn heartbeat_polls_are_throttled_to_the_documented_bound() {
-    // Charged, N polls cost N / `LAZY_POLLS_PER_CHECK` real reads, from a
-    // cold accumulator on.
-    let per_check = LAZY_POLLS_PER_CHECK as usize;
-    let (reads, worst_run) = replay(std::iter::repeat_n(0, per_check * 10));
-    assert_eq!(reads, 10, "expected one real read per {per_check} polls");
-    assert!(worst_run <= per_check, "at most {per_check} polls may pass between real reads, saw {worst_run}");
-}
-
-#[test]
-fn sized_requests_reach_the_step_by_bytes() {
-    // Growth accumulates by byte count and trips at `LAZY_CHECK_STEP`.
-    let mib = 1024 * 1024u64;
-    let n = (LAZY_CHECK_STEP / mib) as usize;
-    let (reads, worst_run) = replay(std::iter::repeat_n(mib, n));
-    assert_eq!(reads, 1);
-    assert_eq!(worst_run, n - 1);
-}
-
-#[test]
-fn sized_growth_shortens_the_poll_interval() {
-    // Polls and sized requests share one accumulator, so real allocation
-    // growth makes the next poll due sooner — the flip still engages
-    // promptly under genuine memory pressure.
-    let almost = LAZY_CHECK_STEP - LAZY_POLL_CHARGE;
-    let (accum, due) = lazy_check_due(0, almost);
-    assert!(!due);
-    assert!(lazy_check_due(accum, 0).1, "poll after big growth must read");
-}
-
-#[test]
-fn oversized_single_request_always_reads_and_keeps_the_accumulator() {
-    let (accum, due) = lazy_check_due(123, LAZY_CHECK_STEP);
-    assert!(due);
-    assert_eq!(accum, 123, "a step-sized request must not reset tracked growth");
-}
 
 // A stand-in for `RLIM_INFINITY`; the function treats `inf` purely as an
 // opaque sentinel.
@@ -105,4 +45,35 @@ fn in_use_before_a_purge_is_what_the_purge_leaves() {
     let after = HeapStats::read();
     let left = after.mapped + after.retained;
     assert!(before.in_use().abs_diff(left) < 64 * MIB, "in use {} MiB before, {} MiB after the purge", before.in_use() / MIB, left / MIB);
+}
+
+/// In a child process, since the limit is process-wide: hold the pages of a
+/// freed buffer, lower `RLIMIT_AS` so that a larger request fits only once
+/// they are returned, and ask for it.
+#[test]
+fn a_request_refused_with_pages_held_succeeds_after_the_purge() {
+    const CHILD: &str = "TIDIDI_CNF_TEST_PURGE_ON_REFUSAL";
+    let size = 256 * MIB as usize;
+    if std::env::var_os(CHILD).is_none() {
+        let exe = std::env::current_exe().expect("test binary");
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "mem::tests::a_request_refused_with_pages_held_succeeds_after_the_purge", "--test-threads=1", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the child");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "child: {text}");
+        return;
+    }
+    let buffer = vec![1u8; size];
+    drop(std::hint::black_box(buffer));
+    let held = mapped_bytes() - in_use_bytes();
+    assert!(held >= size as u64 / 2, "a freed buffer of {} MiB left {} MiB held", size as u64 / MIB, held / MIB);
+    let statm = std::fs::read_to_string("/proc/self/statm").expect("statm");
+    let pages: u64 = statm.split_whitespace().next().and_then(|p| p.parse().ok()).expect("statm size");
+    // Safety: `sysconf` with a valid name has no preconditions.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+    assert!(set_rlimit_as_bytes(pages * page + size as u64 / 2), "lower RLIMIT_AS");
+    let mut larger: Vec<u8> = Vec::new();
+    assert!(larger.try_reserve_exact(size + size / 4).is_ok(), "the request was refused after the purge");
 }
