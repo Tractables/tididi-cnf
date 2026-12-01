@@ -170,19 +170,15 @@ fn selection_objectives_map_to_vitri_objectives() {
     ));
 }
 
-/// The run's measured structure profile reaches vitri's selection, and a run
+/// The run's measured structure profile reaches the vtree options, and a run
 /// without one passes none.
 #[test]
-fn source_structure_profile_propagates_through_the_selection_context() {
+fn source_structure_profile_propagates_to_the_vtree_options() {
     let profile = vitri::score::StructureProfile::from_coefficients(0.2052, 0.2148);
 
     let default_config = crate::test_support::minimal_config();
     let default_ctx = VtreeOptions::default().with_run_policy(&default_config);
     assert_eq!(default_ctx.source_structure_profile, None);
-    assert_eq!(
-        vitri_selection_ctx(&default_ctx).source_profile,
-        None
-    );
 
     let config = crate::config::Config {
         source_structure_profile: Some(profile),
@@ -190,11 +186,6 @@ fn source_structure_profile_propagates_through_the_selection_context() {
     };
     let ctx = VtreeOptions::default().with_run_policy(&config);
     assert_eq!(ctx.source_structure_profile, Some(profile));
-    assert_eq!(
-        vitri_selection_ctx(&ctx).source_profile,
-        Some(profile),
-        "the exact measured source profile must reach vitri's selection",
-    );
 }
 
 /// A build under a deadline gives vitri's construction all the time left

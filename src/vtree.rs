@@ -277,7 +277,6 @@ fn vitri_selection_ctx(ctx: &VtreeOptions) -> vitri::decompose::SelectionCtx {
         true => vitri::decompose::SelectionCtx::peak(),
         false => vitri::decompose::SelectionCtx::plain(),
     };
-    selection.source_profile = ctx.source_structure_profile;
     selection.portfolio.build_history = ctx.portfolio_history.clone();
     selection
 }

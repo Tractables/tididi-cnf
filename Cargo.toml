@@ -54,7 +54,7 @@ tididi = { git = "https://github.com/Tractables/tididi", branch = "main" }
 # vitri builds the C++ CaDiCaL and Arjun stack, and takes FlowCutter from the
 # goatd crate. The Git source also supplies browser and release build tools
 # omitted from its registry package.
-vitri = { version = "0.3.0", git = "https://github.com/Tractables/vitri", rev = "f32de0b690594e0ff71c83ee018fa7531c903609" }
+vitri = { version = "0.3.0", git = "https://github.com/Tractables/vitri", rev = "d039e7cd38b4049f68768916eb69f19e267dab6e" }
 num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"
