@@ -119,7 +119,7 @@ fn a_reduction_out_of_memory_is_counted_on_the_bisection() {
 }
 
 /// The unreduced retry is skipped only when the reduction is the formula: the
-/// same variables occur, and at most 1% of the clauses went, none came.
+/// same variables occur, and as many clauses.
 #[test]
 fn a_reduction_that_removed_nothing_is_the_same_formula() {
     let dimacs = crate::test_support::dimacs;
@@ -127,8 +127,7 @@ fn a_reduction_that_removed_nothing_is_the_same_formula() {
     let refs: Vec<&[i32]> = clauses.iter().map(Vec::as_slice).collect();
     let form = dimacs(50, &refs);
     assert!(super::the_same_formula(&form, &form));
-    assert!(super::the_same_formula(&dimacs(50, &refs[1..]), &form), "a dropped duplicate");
-    assert!(!super::the_same_formula(&dimacs(50, &refs[10..]), &form), "5% of the clauses went");
+    assert!(!super::the_same_formula(&dimacs(50, &refs[1..]), &form), "a clause went");
     let fewer: Vec<&[i32]> = refs.iter().copied().filter(|c| c.iter().all(|l| l.unsigned_abs() != 1)).collect();
     assert!(!super::the_same_formula(&dimacs(50, &fewer), &form), "a variable went");
 }

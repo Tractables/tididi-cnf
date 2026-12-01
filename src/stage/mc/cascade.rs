@@ -527,13 +527,11 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
 }
 
 /// Whether `reduction` leaves the compile `form` itself: as many variables
-/// occur in it as in `form`, and it keeps at least 99% of `form`'s clauses
-/// and adds none, as when Arjun finds nothing to eliminate and only drops a
-/// duplicate.
+/// occur in it as in `form`, and as many clauses, as when Arjun finds
+/// nothing to eliminate.
 fn the_same_formula(reduction: &CnfFormula, form: &CnfFormula) -> bool {
     let occurring = |f: &CnfFormula| crate::formula::occurrence_counts(f, 0).iter().filter(|&&n| n > 0).count();
-    let (kept, had) = (reduction.clauses().len(), form.clauses().len());
-    kept <= had && kept * 100 >= had * 99 && occurring(reduction) == occurring(form)
+    reduction.clauses().len() == form.clauses().len() && occurring(reduction) == occurring(form)
 }
 
 /// The kept reduction: compile it on the vtree vitri built for it, under

@@ -206,11 +206,9 @@ fn the_route_that_answers_goes_first() {
 }
 
 /// The route order by record: the better answers + 1 over compiles + 2
-/// first, ties to the order offered. Cofactors where both routes fail move
-/// the order but drop neither route; the fallback goes only after it lost
-/// three cofactors to the other route without ever answering, and one that
-/// answered once stays, so two routes that answer different cofactors both
-/// keep running.
+/// first, ties to the order offered. No route is ever dropped: cofactors
+/// where both routes fail move the order, and two routes that answer
+/// different cofactors both keep running.
 #[test]
 fn the_route_order_follows_the_record() {
     let (r, a) = (Route::Reduced, Route::AsItStands);
@@ -228,17 +226,6 @@ fn the_route_order_follows_the_record() {
     tally.record_routes(&[r], Some(a));
     tally.record_routes(&[r], Some(a));
     assert_eq!(tally.route_order(), [a, r], "a fallback that answered stays");
-
-    let lost = |reduced_lost: u32| {
-        let tally = Tally { offered: &Route::ALL, ..Tally::default() };
-        *tally.routes.borrow_mut() = [
-            RouteRecord { answered: 0, failed: reduced_lost + 4, lost: reduced_lost },
-            RouteRecord { answered: 5, failed: 4, lost: 0 },
-        ];
-        tally.route_order()
-    };
-    assert_eq!(lost(2), [a, r], "two losses keep the fallback");
-    assert_eq!(lost(3), [a], "three losses without an answer drop it");
 
     let single = Tally { offered: &[Route::Reduced], ..Tally::default() };
     for _ in 0..9 {

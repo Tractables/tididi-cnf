@@ -169,7 +169,7 @@ impl Route {
 /// The split's record of its cofactor compiles: per depth, how many cofactors
 /// a compile answered and how many no compile did; the shallowest depth where
 /// compiles answered at least as often as they failed; and each route's
-/// [`RouteRecord`].
+/// [`RouteRecord`], in the order of [`Route`].
 #[derive(Default)]
 struct Tally {
     depths: std::cell::RefCell<Vec<(u32, u32)>>,
@@ -178,13 +178,11 @@ struct Tally {
     offered: &'static [Route],
 }
 
-/// One route's cofactor compiles: how many answered, how many failed, and how
-/// many of those failures were on a cofactor the other route then answered.
+/// One route's cofactor compiles: how many answered and how many failed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RouteRecord {
     answered: u32,
     failed: u32,
-    lost: u32,
 }
 
 impl Tally {
@@ -223,7 +221,6 @@ impl Tally {
         let mut routes = self.routes.borrow_mut();
         for &route in failed {
             routes[route as usize].failed += 1;
-            routes[route as usize].lost += u32::from(answered.is_some());
         }
         if let Some(route) = answered {
             routes[route as usize].answered += 1;
@@ -232,14 +229,11 @@ impl Tally {
 
     /// The routes to try on the next cofactor, in order: the one with the
     /// better record first, by answers + 1 over compiles + 2, ties in the
-    /// order offered; the other behind it as its fallback, left out once it
-    /// lost [`FALLBACK_GIVE_UP`] cofactors to the other route without ever
-    /// answering. A cofactor where both routes fail is too big at its depth
-    /// and costs neither route its place. The first is always tried.
+    /// order offered; the other behind it as its fallback.
     fn route_order(&self) -> Vec<Route> {
         let record = self.routes.borrow();
         let score = |route: Route| {
-            let RouteRecord { answered, failed, .. } = record[route as usize];
+            let RouteRecord { answered, failed } = record[route as usize];
             (u64::from(answered) + 1, u64::from(answered + failed) + 2)
         };
         let mut order = self.offered.to_vec();
@@ -248,15 +242,7 @@ impl Tally {
             let ((a_num, a_den), (b_num, b_den)) = (score(a), score(b));
             (b_num * a_den).cmp(&(a_num * b_den))
         });
-        let mut order = order.into_iter();
-        let first = order.next();
-        first
-            .into_iter()
-            .chain(order.filter(|&route| {
-                let RouteRecord { answered, lost, .. } = record[route as usize];
-                answered > 0 || lost < FALLBACK_GIVE_UP
-            }))
-            .collect()
+        order
     }
 }
 
@@ -264,10 +250,6 @@ impl Tally {
 /// depth: one failure says little, since in depth-first order the first
 /// cofactors to reach a depth are the halves of ones that failed.
 const DEPTH_EVIDENCE: u32 = 2;
-
-/// How many cofactors a fallback route loses to the other route, never
-/// answering, before the split stops trying it.
-const FALLBACK_GIVE_UP: u32 = 3;
 
 /// One cofactor at recovery `depth` counted: by `cofactor` on each route the
 /// split still tries, and when none answers, split again.
