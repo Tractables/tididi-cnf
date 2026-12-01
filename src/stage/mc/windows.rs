@@ -2,10 +2,11 @@
 //!
 //! Every window here is pure arithmetic over the declared time limit, the
 //! program deadline and the clock, so the whole window order is unit-testable
-//! without a run: the wall Shannon split is owed, the unreduced retry's
-//! reserve, the predicate-gated no-SBVA retry and the support-enumeration
-//! re-reduce. Keeping them together keeps two stages from carving the same
-//! wall twice.
+//! without a run: the wall Shannon split is owed, the primary compile's
+//! deadline, the bisection retry's, the unreduced retry's reserve, the
+//! predicate-gated no-SBVA retry, the monotone reduction and the
+//! support-enumeration re-reduce. Keeping them together keeps two stages from
+//! carving the same wall twice.
 
 use std::time::{Duration, Instant};
 
@@ -59,10 +60,46 @@ pub(super) fn support_enum_arjun_retry_ms(remaining_ms: Option<u64>) -> Option<u
 }
 
 /// Wall reserved at the end of the run for the unreduced retry's from-scratch
-/// compile of the unreduced formula: the primary deadline in `count_primary`
-/// caps the primary compile at `program_deadline − UNREDUCED_RETRY_RESERVE`,
-/// and [`unreduced_retry_window`] takes it when the run has no wall.
-pub(super) const UNREDUCED_RETRY_RESERVE: Duration = Duration::from_millis(250_000);
+/// compile of the unreduced formula: [`primary_compile_deadline`] caps the
+/// primary compile at `program_deadline − UNREDUCED_RETRY_RESERVE`, and
+/// [`unreduced_retry_window`] takes it when the run has no wall.
+const UNREDUCED_RETRY_RESERVE: Duration = Duration::from_millis(250_000);
+
+/// The primary compile's own deadline, `program_deadline − tail`, where the
+/// tail is [`UNREDUCED_RETRY_RESERVE`], plus [`no_sbva_retry_want`] when the
+/// no-SBVA retry is armed (`no_sbva`). Armed only when more than twice the
+/// tail is left at `now`; otherwise `None`, and the compile runs to the wall.
+pub(super) fn primary_compile_deadline(
+    program_deadline: Option<Instant>,
+    time_limit_ms: Option<u64>,
+    no_sbva: bool,
+    now: Instant,
+) -> Option<Instant> {
+    let mut tail = UNREDUCED_RETRY_RESERVE;
+    if no_sbva && let Some(total_ms) = time_limit_ms {
+        tail += no_sbva_retry_want(total_ms);
+    }
+    program_deadline.and_then(|program| (program.saturating_duration_since(now) > tail * 2).then(|| program - tail))
+}
+
+/// Where the bisection retry stops: the primary compile's deadline when that
+/// is armed, and then at most [`no_sbva_retry_want`] from `now`, a quarter of
+/// the declared wall, so a retry that does not run out of memory still leaves
+/// the stages behind it their time; the program deadline when it is not. At a
+/// long limit the fallbacks behind it keep the tail the primary deadline
+/// reserved, and at a short one they get what a retry that runs out of memory
+/// leaves.
+pub(super) fn bisect_retry_deadline(
+    primary_deadline: Option<Instant>,
+    program_deadline: Option<Instant>,
+    time_limit_ms: Option<u64>,
+    now: Instant,
+) -> Option<Instant> {
+    match (primary_deadline, time_limit_ms) {
+        (Some(primary), Some(total_ms)) => Some(primary.min(now + no_sbva_retry_want(total_ms))),
+        (primary, _) => primary.or(program_deadline),
+    }
+}
 
 /// Reserve window for the unreduced retry — the fourth fallback — which runs
 /// on any failure of the primary compile. Pure so it can be
@@ -73,9 +110,8 @@ pub(super) const UNREDUCED_RETRY_RESERVE: Duration = Duration::from_millis(250_0
 /// entered, less what Shannon split behind it is owed, and never less than
 /// the tail the primary deadline already reserved — see the branch below for
 /// why. `None` is the short-window regime (no more than twice the tail
-/// `count_primary` reserves left when it starts: [`UNREDUCED_RETRY_RESERVE`],
-/// plus [`no_sbva_retry_want`] when the no-SBVA retry is armed; a two-minute
-/// limit included): the primary compile and its recovery would otherwise
+/// [`primary_compile_deadline`] reserves left when the primary compile
+/// starts; a two-minute limit included): the primary compile and its recovery would otherwise
 /// consume the whole wall, leaving the unreduced retry nothing, so a quarter
 /// of the remaining wall goes to it before Shannon split. Degenerate sub-2s
 /// tails skip (return `None`). With no wall limit at all, reserve is the
@@ -136,11 +172,11 @@ pub(super) fn unreduced_retry_window(
 const NO_SBVA_RETRY_RESERVE_FRAC: f64 = 0.25;
 
 /// What the no-SBVA retry wants: [`NO_SBVA_RETRY_RESERVE_FRAC`] of the
-/// declared wall. [`no_sbva_retry_window`] caps it at what remains, and the
-/// primary deadline in `count_primary` carves it out of the primary compile's
-/// window when the retry is armed, so a primary compile that runs to its
-/// deadline still leaves the stage its share.
-pub(super) fn no_sbva_retry_want(total_ms: u64) -> Duration {
+/// declared wall. [`no_sbva_retry_window`] caps it at what remains, and
+/// [`primary_compile_deadline`] and [`monotone_compile_deadline`] carve it
+/// out of the compile ahead of the retry when the retry is armed, so a
+/// compile that runs to its deadline still leaves the stage its share.
+fn no_sbva_retry_want(total_ms: u64) -> Duration {
     Duration::from_millis((total_ms as f64 * NO_SBVA_RETRY_RESERVE_FRAC) as u64)
 }
 
@@ -184,6 +220,24 @@ pub(super) fn monotone_reduction_window(
     };
     let window = after_shannon_reserve(program.saturating_duration_since(now));
     (window >= REDUCE_RETRY_MIN_WINDOW).then_some(window)
+}
+
+/// Where the monotone reduction's compile stops: the stage's deadline, less
+/// [`no_sbva_retry_want`] when the no-SBVA retry behind it is armed
+/// (`no_sbva`) and that is still after `now`.
+pub(super) fn monotone_compile_deadline(
+    stage_deadline: Instant,
+    time_limit_ms: Option<u64>,
+    no_sbva: bool,
+    now: Instant,
+) -> Instant {
+    match time_limit_ms {
+        Some(total_ms) if no_sbva => stage_deadline
+            .checked_sub(no_sbva_retry_want(total_ms))
+            .filter(|&at| at > now)
+            .unwrap_or(stage_deadline),
+        _ => stage_deadline,
+    }
 }
 
 #[cfg(test)]

@@ -9,8 +9,8 @@
 //! `run_mc_streaming` and `run_mc_bundle` are the other routes' entries, which
 //! end in the same count of a preprocessed formula. The pieces they compose are
 //! `attempt` (what a compile attempt is built from and how it compiles),
-//! `windows` (what each fallback may spend), `cascade` (the primary compile
-//! and the fallbacks, the monotone reduction among them), `support_enum` (the
+//! `windows` (what each fallback may spend), `cascade` (the first compile
+//! and the table of fallbacks behind it), `support_enum` (the
 //! fallback that enumerates Arjun's independent support) and `recovery` (the
 //! one order every route counts in: the first compile, the fallbacks, Shannon
 //! split). Its stderr lines carry the `[mc]` tag and the stage's record token,
@@ -27,9 +27,8 @@ use crate::output::{AnsweredBy, Attribution, CascadeVtrees, McAnswer, Preprocess
 use crate::stage::{RETRY_VTREE_SPEC, Run};
 
 use attempt::{attempt_from_vitri_build, count_attempt};
-use cascade::{arm_no_sbva_retry, count_cofactor, count_primary, monotone_reduction};
+use cascade::{arm_no_sbva_retry, count_primary, count_without_reduction};
 use recovery::{Recovered, Route, count_with_recovery};
-use support_enum::{reduce_for_support, support_enum_stage};
 
 mod attempt;
 mod cascade;
@@ -135,14 +134,12 @@ fn run_mc_cascade(
             .expect("a kept plain-MC Arjun result carries its support");
         count_primary(run, &arjun_input, ar, primary_vtree, no_sbva_retry)
     } else {
-        count_without_reduction(
-            run,
-            bundle.reduced,
+        let monotone = matches!(
             bundle.stages.arjun,
-            primary_vtree,
-            session,
-            no_sbva_retry_armed,
-        )
+            Some(vitri::bundle::StageOutcome::Skipped(vitri::bundle::SkipReason::Monotone))
+        );
+        log_arjun_unused(bundle.stages.arjun.as_ref());
+        count_without_reduction(run, bundle.reduced, monotone, primary_vtree, session, no_sbva_retry_armed)
     };
     let Some(Recovered { count, peak_pairs, answered_by, cascade_ms }) = recovered else {
         eprintln!("[mc] no answer: Shannon split gave up");
@@ -156,60 +153,6 @@ fn run_mc_cascade(
         reduction,
         preprocessing,
     })
-}
-
-/// No kept reduction: say why, name the tree, then compile the simplified
-/// formula on the vtree vitri built for it, with one fallback and Shannon
-/// split behind it.
-/// The fallback is the support-enum stage on a fresh, bounded Arjun pass, or,
-/// when Arjun skipped the formula as monotone, the [`monotone_reduction`],
-/// which asks `session` for the reduction it skipped. `None` when nothing
-/// answered.
-fn count_without_reduction(
-    run: &Run<'_>,
-    fallback_formula: CnfFormula,
-    outcome: Option<vitri::bundle::StageOutcome>,
-    vtree: crate::vtree::VtreeBuild,
-    session: &vitri::bundle::FrontendSession<'_>,
-    no_sbva_armed: bool,
-) -> Option<Recovered> {
-    let monotone = matches!(
-        outcome,
-        Some(vitri::bundle::StageOutcome::Skipped(vitri::bundle::SkipReason::Monotone))
-    );
-    log_arjun_unused(outcome.as_ref());
-    // Named before the compile starts, as on the primary compile, so a run
-    // that gives up still says which tree it was on.
-    run.announce_tree("[mc] compile: no kept reduction — compiling the simplified formula", " on ");
-
-    // A failure here enters the recovery like the primary compile's: this path
-    // is taken whenever Arjun kept no reduction, often on the hard instances
-    // that most need a fallback. Its one fallback is the support-enum stage,
-    // which needs a support this count does not hold, so it buys one with a
-    // second, tightly bounded exact-budget Arjun pass (`reduce_for_support`).
-    // That pass skips a monotone formula too, which gets the monotone
-    // reduction instead.
-    let first = || {
-        count_attempt(run, attempt_from_vitri_build(fallback_formula.clone(), vtree, 0), run.deadline)
-    };
-    let fallbacks = || {
-        if monotone {
-            return monotone_reduction(run, &fallback_formula, session, no_sbva_armed);
-        }
-        let ar = reduce_for_support(run.config, &fallback_formula, run.deadline)?;
-        let count = support_enum_stage(
-            &ar.formula,
-            &ar.support,
-            ar.lift_pow2,
-            "fresh reduction",
-            run.deadline,
-            &run.config.vtree_time,
-            support_enum::ProbeMode::Gate,
-        )
-        .count()?;
-        Some(((count, 0), AnsweredBy::SupportEnumeration))
-    };
-    count_with_recovery(run, &fallback_formula, first, Some(&fallbacks), &Route::ALL, count_cofactor)
 }
 
 /// Log why Arjun kept no reduction: the single sink for every non-`Ran`

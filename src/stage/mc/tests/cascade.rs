@@ -46,7 +46,8 @@ fn count_a_monotone_product(n: i32) -> (num_bigint::BigUint, Option<(num_bigint:
         let bundle = attempt.preprocessed;
         assert_eq!(bundle.stages.arjun, Some(StageOutcome::Skipped(SkipReason::Monotone)));
         let simplify_pow2 = bundle.count_lift.simplify_pow2;
-        super::monotone_reduction(&run, &bundle.reduced, session, false)
+        super::Cascade { session: Some(session), monotone: true, ..super::Cascade::new(&run, &bundle.reduced) }
+            .run(&super::NOT_KEPT)
             .map(|((count, _), answered_by)| (count << simplify_pow2, answered_by))
     })
     .expect("vitri's frontend runs");
@@ -70,6 +71,17 @@ fn the_monotone_reduction_compiles_the_reduction_arjun_skipped() {
 fn a_reduction_no_smaller_than_the_formula_is_not_compiled_again() {
     let (want, counted) = count_a_monotone_product(4);
     assert_eq!(counted, Some((want, crate::output::AnsweredBy::SupportEnumeration)));
+}
+
+/// The bisection retry's row alone, behind a first compile on `pick` that
+/// ran out of memory on `ar`.
+fn bisect(
+    run: &crate::stage::Run<'_>,
+    ar: &crate::frontend::record::ArjunReduction,
+    pick: &str,
+) -> Option<(super::Counted, crate::output::AnsweredBy)> {
+    super::Cascade { kept: Some(ar), pick: Some(pick), ..super::Cascade::new(run, &ar.formula) }
+        .run(&[super::Fallback::BisectRetry])
 }
 
 /// The retry a compile that ran out of memory gets first: under the byte
@@ -97,12 +109,12 @@ fn a_reduction_out_of_memory_is_counted_on_the_bisection() {
         let _budget = eng.limits().edit(|limits| limits.with_memory_budget_bytes(Some(4 << 20)));
         let config = crate::test_support::minimal_config();
         let run = crate::test_support::run(eng, &config);
-        let (count, _) =
-            super::bisect_retry(&run, &ar, Some("linear"), None).expect("the bisection compiles under the budget");
+        let ((count, _), answered_by) = bisect(&run, &ar, "linear").expect("the bisection compiles under the budget");
         assert_eq!(count, ((num_bigint::BigUint::from(1u32) << N as usize) - 1u32) << LIFT as usize);
-        assert!(super::bisect_retry(&run, &ar, Some(crate::stage::RETRY_VTREE_SPEC), None).is_none());
+        assert_eq!(answered_by, crate::output::AnsweredBy::BisectRetry);
+        assert!(bisect(&run, &ar, crate::stage::RETRY_VTREE_SPEC).is_none());
         let explicit = crate::config::Config { vtree: Some("linear".to_owned()), ..crate::test_support::minimal_config() };
-        assert!(super::bisect_retry(&crate::test_support::run(eng, &explicit), &ar, Some("linear"), None).is_none());
+        assert!(bisect(&crate::test_support::run(eng, &explicit), &ar, "linear").is_none());
     });
 }
 
