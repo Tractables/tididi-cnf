@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use tididi::OperationError;
+use tididi::limits::LevelRefusal;
 use vitri::cnf::CnfFormula;
 
 use crate::Error;
@@ -27,8 +28,10 @@ pub(super) enum Stopped {
     /// run's limit.
     OwnDeadline,
     /// An apply or an allocation was refused under the memory budget;
-    /// `refused_bytes` is the request the allocator refused, when it was one.
-    Memory { refused_bytes: Option<u64> },
+    /// `refused_bytes` is the request the allocator refused, when it was one,
+    /// and `level` the conjunction level the library priced out of its room,
+    /// when it refused one.
+    Memory { refused_bytes: Option<u64>, level: Option<LevelRefusal> },
     /// An allocation was refused while reducing the finished diagram.
     Reducing,
     /// An apply reached the output cap.
@@ -51,7 +54,7 @@ impl Stopped {
         match give_up {
             GiveUp::Stopped => Stopped::OwnDeadline,
             GiveUp::Refused { limit: OperationError::OutputCap, .. } => Stopped::Size,
-            GiveUp::Refused { refused_bytes, .. } => Stopped::Memory { refused_bytes },
+            GiveUp::Refused { refused_bytes, level, .. } => Stopped::Memory { refused_bytes, level },
             GiveUp::OutOfMemory => Stopped::Reducing,
             GiveUp::Invalid(why) => unreachable!("an invalid compile input panics before it is returned: {why}"),
         }
@@ -69,8 +72,14 @@ impl std::fmt::Display for Stopped {
         match self {
             Stopped::Limit => f.write_str("the time limit passed"),
             Stopped::OwnDeadline => f.write_str("the compile stopped at its own deadline"),
-            Stopped::Memory { refused_bytes: Some(b) } => write!(f, "the compile ran out of memory ({b} bytes refused)"),
-            Stopped::Memory { refused_bytes: None } => f.write_str("the compile ran out of memory"),
+            Stopped::Memory { refused_bytes: Some(b), .. } => write!(f, "the compile ran out of memory ({b} bytes refused)"),
+            Stopped::Memory { refused_bytes: None, level: Some(level) } => write!(
+                f,
+                "the compile ran out of memory (a level needed {} MiB, room {} MiB)",
+                level.needed_bytes / crate::MIB,
+                level.headroom_bytes / crate::MIB,
+            ),
+            Stopped::Memory { refused_bytes: None, level: None } => f.write_str("the compile ran out of memory"),
             Stopped::Reducing => f.write_str("the compile ran out of memory reducing its diagram"),
             Stopped::Size => f.write_str("the compile reached the size cap"),
             Stopped::Panicked(msg) => write!(f, "the compile panicked: {msg}"),

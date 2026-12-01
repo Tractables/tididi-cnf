@@ -405,7 +405,8 @@ fn streaming_and_whole_projected_counts_agree() {
 /// error says so: a library caller has no stderr log to read the reason from.
 #[test]
 fn a_give_up_reads_as_a_run_without_an_answer() {
-    let refused = GiveUp::Refused { limit: OperationError::OverBudget, refused_bytes: None };
+    let memory = MemoryAtStop { in_use: 0, held: 0, limit: None };
+    let refused = GiveUp::Refused { limit: OperationError::OverBudget, refused_bytes: None, level: None, memory };
     for give_up in [GiveUp::Stopped, refused] {
         let error = Error::from(give_up);
         assert!(matches!(&error, Error::Incomplete(message) if message.starts_with("no answer: ")), "{error:?}");

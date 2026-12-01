@@ -25,17 +25,23 @@ pub(crate) fn mapped_bytes() -> u64 {
 }
 
 /// The heap counters, with [`mapped_bytes`] as `mapped`. The allocator
-/// reports neither of the others, so both read 0.
+/// reports none of the others, so they read 0.
 #[derive(Clone, Copy)]
 pub(crate) struct HeapStats {
     pub(crate) allocated: u64,
     pub(crate) mapped: u64,
     pub(crate) retained: u64,
+    pub(crate) held: u64,
 }
 
 impl HeapStats {
     pub(crate) fn read() -> Self {
-        HeapStats { allocated: 0, mapped: mapped_bytes(), retained: 0 }
+        HeapStats { allocated: 0, mapped: mapped_bytes(), retained: 0, held: 0 }
+    }
+
+    /// All of `mapped`: nothing is known to be held.
+    pub(crate) fn in_use(&self) -> u64 {
+        self.mapped
     }
 }
 

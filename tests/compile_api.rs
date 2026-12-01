@@ -294,6 +294,8 @@ fn a_refused_apply_gives_up_naming_its_limit() {
     let vtree = Arc::new(Vtree::balanced(3));
     let _budget = eng.limits().edit(|limits| limits.with_memory_budget_bytes(Some(0)));
     let give_up = compile_cnf(eng, &formula, &vtree, CompileOptions::default()).err().expect("no byte is budgeted");
-    assert_eq!(give_up, GiveUp::Refused { limit: tididi::OperationError::OverBudget, refused_bytes: None });
-    assert_eq!(give_up.to_string(), "apply reached a limit with no recorded allocator refusal (cap=OverBudget)");
+    let GiveUp::Refused { limit, refused_bytes, .. } = &give_up else { panic!("not a refusal: {give_up:?}") };
+    assert_eq!((limit, refused_bytes), (&tididi::OperationError::OverBudget, &None));
+    let line = give_up.to_string();
+    assert!(line.starts_with("apply ") && line.contains("(cap=OverBudget)") && line.contains("; in use "), "{line}");
 }

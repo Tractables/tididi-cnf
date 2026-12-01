@@ -70,7 +70,7 @@ fn the_fallbacks_read_why_the_first_compile_failed() {
         Some(((BigUint::from(3u32), 0usize), AnsweredBy::UnreducedRetry))
     };
     let run = fixtures::run(eng, &config);
-    let memory = Stopped::Memory { refused_bytes: Some(1 << 30) };
+    let memory = Stopped::Memory { refused_bytes: Some(1 << 30), level: None };
     assert!(count_with_recovery(&run, &f, || Err(memory.clone()), Some(&fallbacks), &Route::ALL, no_cofactor).is_some());
     assert!(count_with_recovery(&run, &f, || Err(Stopped::Limit), Some(&fallbacks), &Route::ALL, no_cofactor).is_none());
     assert_eq!(seen.into_inner(), [memory]);
@@ -106,7 +106,7 @@ fn a_compile_that_gives_up_with_time_left_is_split() {
         assert!(run.compile.cofactor, "a cofactor compiles as a cofactor's compile");
         Ok((fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0))
     };
-    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None, level: None }), None, &Route::ALL, cofactor).unwrap();
     assert_eq!(got.answered_by, AnsweredBy::ShannonSplit);
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..3));
 }
@@ -199,7 +199,7 @@ fn a_depth_where_compiles_fail_is_split_through() {
         compiles.borrow_mut().push(free);
         (free == 0).then(|| (fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0)).ok_or(Stopped::Size)
     };
-    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None, level: None }), None, &Route::ALL, cofactor).unwrap();
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..6));
     let compiles = compiles.into_inner();
     let failed = compiles.iter().filter(|&&free| free > 0).count();
@@ -219,7 +219,7 @@ fn the_route_that_answers_goes_first() {
         routes.borrow_mut().push(route);
         (route == Route::AsItStands).then(|| (fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0)).ok_or(Stopped::Size)
     };
-    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None, level: None }), None, &Route::ALL, cofactor).unwrap();
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..3));
     assert_eq!(routes.into_inner(), [Route::Reduced, Route::AsItStands, Route::AsItStands]);
 }

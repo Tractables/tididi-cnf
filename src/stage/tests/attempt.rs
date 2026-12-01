@@ -42,7 +42,7 @@ fn a_retry_out_of_time_for_its_vtree_gives_up() {
     context.run(|eng| {
         let config = crate::test_support::minimal_config();
         let run = Run { deadline: Some(Instant::now()), ..crate::test_support::run(eng, &config) };
-        let first = Stopped::Memory { refused_bytes: None };
+        let first = Stopped::Memory { refused_bytes: None, level: None };
         let result = retry_on_bisection(&run, &formula, None, &first, None, run.deadline, "[test]");
         assert_eq!(result.err(), Some(Stopped::Limit));
     });

@@ -80,7 +80,7 @@ fn bisect(
     ar: &crate::frontend::record::ArjunReduction,
     pick: &str,
 ) -> Option<(super::Counted, crate::output::AnsweredBy)> {
-    let stopped = super::Stopped::Memory { refused_bytes: None };
+    let stopped = super::Stopped::Memory { refused_bytes: None, level: None };
     super::Cascade { kept: Some(ar), pick: Some(pick), stopped: Some(&stopped), ..super::Cascade::new(run, &ar.formula) }
         .run(&[super::Fallback::BisectRetry])
 }

@@ -3,8 +3,9 @@
 //! Two readings, both process-wide and refreshed by an `epoch.advance()`
 //! first. `mapped_bytes` (`stats.mapped + stats.retained`) is the address
 //! space that `RLIMIT_AS`, lowered for a run by its memory limit, charges; the
-//! library's memory hooks and the recovery log read it. `stats.allocated`,
-//! which the recovery log prints beside it, is the live working set. The
+//! library's memory hooks and the recovery log read it. [`HeapStats`] splits
+//! it into the bytes in use and the pages held for reuse, which a purge
+//! returns, and adds `stats.allocated`, the live working set. The
 //! per-thread `thread.allocated` counters are not used: a buffer allocated on
 //! one thread and freed on another inflates the first thread's net figure
 //! without bound.
@@ -35,6 +36,9 @@ thread_local! {
     static ALLOC_HANDLE: Cell<Option<allocated_mib>> = const { Cell::new(None) };
     static MAPPED_HANDLE: Cell<Option<mapped_mib>> = const { Cell::new(None) };
     static RETAINED_HANDLE: Cell<Option<retained_mib>> = const { Cell::new(None) };
+    static DIRTY_MIB: Cell<Option<[usize; 4]>> = const { Cell::new(None) };
+    static MUZZY_MIB: Cell<Option<[usize; 4]>> = const { Cell::new(None) };
+    static PAGE_BYTES: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 #[global_allocator]
@@ -366,10 +370,38 @@ pub(crate) fn mapped_bytes() -> u64 {
     m.saturating_add(r)
 }
 
+/// The MIB of `stats.arenas.<i>.<name>` with `i` the merged figure of every
+/// arena.
+fn all_arenas_mib(name: &[u8]) -> [usize; 4] {
+    let mut mib = [0usize; 4];
+    raw::name_to_mib(name, &mut mib).expect("jemalloc stats.arenas mib");
+    mib[2] = MALLCTL_ARENAS_ALL;
+    mib
+}
+
+/// Bytes in the dirty and muzzy pages of every arena, as of the last epoch
+/// advance: pages freed and kept for reuse, which a purge returns to the
+/// system.
+fn held_since_advance() -> u64 {
+    let pages = |cell: &'static std::thread::LocalKey<Cell<Option<[usize; 4]>>>, name: &[u8]| {
+        let mib = cached_mib(cell, || all_arenas_mib(name));
+        // Safety: a well-formed MIB of a documented read-only `size_t`
+        // control.
+        unsafe { raw::read_mib::<usize>(&mib) }.unwrap_or(0) as u64
+    };
+    let page = cached_mib(&PAGE_BYTES, || {
+        // Safety: `arenas.page` is a documented read-only `size_t` control.
+        unsafe { raw::read::<usize>(b"arenas.page\0") }.map_or(4096, |p| p as u64)
+    });
+    let dirty = pages(&DIRTY_MIB, b"stats.arenas.0.pdirty\0");
+    let muzzy = pages(&MUZZY_MIB, b"stats.arenas.0.pmuzzy\0");
+    dirty.saturating_add(muzzy).saturating_mul(page)
+}
+
 /// jemalloc's process-wide counters from one epoch advance: the two parts
-/// [`mapped_bytes`] sums, with the live allocation beside them. The recovery
-/// log prints them around a purge to show whether the footprint is live data
-/// (`allocated ≈ mapped`) or address space jemalloc holds for reuse.
+/// [`mapped_bytes`] sums, the pages held for reuse within them, and the live
+/// allocation. The recovery log prints them around a purge, and a refused
+/// apply's stop line prints [`HeapStats::in_use`] and `held`.
 /// Diagnostic only; budget checks use [`mapped_bytes`].
 #[derive(Clone, Copy)]
 pub(crate) struct HeapStats {
@@ -379,6 +411,9 @@ pub(crate) struct HeapStats {
     pub(crate) mapped: u64,
     /// `stats.retained`: bytes held for reuse, still in the address space.
     pub(crate) retained: u64,
+    /// The dirty and muzzy pages of every arena, in bytes: freed, kept for
+    /// reuse within `mapped`, and returned by a purge.
+    pub(crate) held: u64,
 }
 
 impl HeapStats {
@@ -389,7 +424,14 @@ impl HeapStats {
             allocated: alloc_handle().read().unwrap_or(0) as u64,
             mapped,
             retained,
+            held: held_since_advance(),
         }
+    }
+
+    /// The address space less the held pages: what a purge would leave of
+    /// [`mapped_bytes`].
+    pub(crate) fn in_use(&self) -> u64 {
+        self.mapped.saturating_add(self.retained).saturating_sub(self.held)
     }
 }
 

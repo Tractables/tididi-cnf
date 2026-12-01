@@ -40,7 +40,7 @@ use tididi::diagram::{Arithmetic, RationalWeights, Tdd, WeightValue, Weights};
 use tididi::vtree::{VarId, Vtree};
 use vitri::cnf::CnfFormula;
 
-use crate::Error;
+use crate::{Error, MIB};
 use crate::budget::{deadline_passed, deadline_scope};
 use crate::problem::WeightedCount;
 use crate::vtree::{Component, ComponentVtree};
@@ -102,14 +102,18 @@ pub enum GiveUp {
     /// `OperationError::Stopped` is the same stop, one level down.
     Stopped,
     /// The compile stopped short because an apply was refused under the batch
-    /// limits: `limit` is `OverBudget` (memory) or `OutputCap` (size), and
-    /// `refused_bytes` the request the allocator refused, when it was one. A
+    /// limits: `limit` is `OverBudget` (memory) or `OutputCap` (size). A
     /// caller treats it as [`GiveUp::Stopped`].
     Refused {
         /// The limit the apply reached.
         limit: OperationError,
         /// The size of the refused allocation, if the allocator refused one.
         refused_bytes: Option<u64>,
+        /// The conjunction level the library priced out of its room before
+        /// building it, if it refused one.
+        level: Option<tididi::limits::LevelRefusal>,
+        /// The process's memory when the compile gave up.
+        memory: MemoryAtStop,
     },
     /// An allocation was refused while reducing the finished diagram. The
     /// binary reports it with the diagnostic [`crate::Error`] carries, which is
@@ -124,10 +128,10 @@ pub enum GiveUp {
 
 impl GiveUp {
     /// The one reading of an `OperationError` a compile makes as it gives up:
-    /// a refused apply names its limit and, when the allocator refused it,
-    /// the size, which separates a request no machine could satisfy from a
-    /// machine that is full. `Stopped` is the compile's own wall, or an inner
-    /// budget's expiry riding the same unwind.
+    /// a refused apply names its limit, the request the allocator refused or
+    /// the level the library priced out, and the memory in use and held, read
+    /// while the compile's diagrams are still alive. `Stopped` is the
+    /// compile's own wall, or an inner budget's expiry riding the same unwind.
     ///
     /// # Panics
     ///
@@ -135,7 +139,13 @@ impl GiveUp {
     pub(crate) fn from_operation(eng: &Engine, e: OperationError) -> Self {
         match e {
             OperationError::OverBudget | OperationError::OutputCap | OperationError::WideCoefficient => {
-                GiveUp::Refused { limit: e, refused_bytes: eng.limits().meters().refused_reserve_bytes }
+                let meters = eng.limits().meters();
+                GiveUp::Refused {
+                    limit: e,
+                    refused_bytes: meters.refused_reserve_bytes,
+                    level: meters.refused_level,
+                    memory: MemoryAtStop::read(),
+                }
             }
             OperationError::Stopped => GiveUp::Stopped,
             OperationError::TableLevel(_)
@@ -192,13 +202,20 @@ impl std::fmt::Display for GiveUp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             GiveUp::Stopped => f.write_str("the compile stopped at its deadline"),
-            GiveUp::Refused { limit, refused_bytes: Some(b) } => write!(
-                f,
-                "the allocator refused {b} bytes ({:.1} GiB) during apply (cap={limit:?})",
-                *b as f64 / (1u64 << 30) as f64,
-            ),
-            GiveUp::Refused { limit, refused_bytes: None } => {
-                write!(f, "apply reached a limit with no recorded allocator refusal (cap={limit:?})")
+            GiveUp::Refused { limit, refused_bytes, level, memory } => {
+                match (refused_bytes, level) {
+                    (Some(b), _) => write!(
+                        f,
+                        "the allocator refused {b} bytes ({:.1} GiB) during apply (cap={limit:?})",
+                        *b as f64 / (1u64 << 30) as f64,
+                    )?,
+                    (None, Some(_)) => write!(f, "apply refused a level on its price (cap={limit:?})")?,
+                    (None, None) => write!(f, "apply reached a limit with no recorded allocator refusal (cap={limit:?})")?,
+                }
+                if let Some(level) = level {
+                    write!(f, "; needed {} MiB, room {} MiB", level.needed_bytes / MIB, level.headroom_bytes / MIB)?;
+                }
+                write!(f, "; {memory}")
             }
             GiveUp::OutOfMemory => f.write_str("an allocation was refused while reducing the compiled diagram"),
             GiveUp::Invalid(why) => f.write_str(why),
@@ -207,6 +224,36 @@ impl std::fmt::Display for GiveUp {
 }
 
 impl std::error::Error for GiveUp {}
+
+/// The process's memory when a compile gave up on a refused apply, read
+/// before its diagrams were dropped.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MemoryAtStop {
+    /// The allocator's address space less the pages it holds for reuse: what
+    /// a purge would leave.
+    pub in_use: u64,
+    /// The pages the allocator holds for reuse, which a purge returns.
+    pub held: u64,
+    /// The address-space limit, `None` when there is none.
+    pub limit: Option<u64>,
+}
+
+impl MemoryAtStop {
+    fn read() -> Self {
+        let heap = crate::mem::HeapStats::read();
+        MemoryAtStop { in_use: heap.in_use(), held: heap.held, limit: crate::mem::rlimit_as_bytes() }
+    }
+}
+
+impl std::fmt::Display for MemoryAtStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "in use {} MiB, held {} MiB, limit ", self.in_use / MIB, self.held / MIB)?;
+        match self.limit {
+            Some(limit) => write!(f, "{} MiB", limit / MIB),
+            None => f.write_str("none"),
+        }
+    }
+}
 
 /// A give-up as the run reports it: a stop or a refusal ends the run without
 /// a count, and inputs that do not fit fail the compile stage.
