@@ -125,6 +125,28 @@ pub(crate) fn preprocess_clock(time_limit_ms: Option<u64>) -> vitri::config::Pre
     }
 }
 
+/// `base` with the time fields of a vitri request in a run limited to
+/// `time_limit_ms`: the limit as the declared budget, which sizes vitri's
+/// effort and its learned tree; the construction's work budget
+/// ([`construction_budget`]); the work clock ([`preprocess_clock`]); and
+/// `deadline`, which only stops the request when it passes. Every request
+/// that preprocesses or builds a tree is made here, so a tree built after the
+/// frontend's is sized by the limit, as the frontend's is, and not by the wall
+/// left. A run with no limit keeps the declared budget and the clock `base`
+/// has.
+pub(crate) fn timed(base: &vitri::RunConfig, time_limit_ms: Option<u64>, deadline: Option<Instant>) -> vitri::RunConfig {
+    let mut config = vitri::RunConfig {
+        deadline,
+        construction_budget: construction_budget(time_limit_ms),
+        ..base.clone()
+    };
+    if time_limit_ms.is_some() {
+        config.budget_ms = time_limit_ms;
+        config.preprocess_clock = preprocess_clock(time_limit_ms);
+    }
+    config
+}
+
 /// The time limit at which vitri's implied-clause pass gets the allowance
 /// asked for.
 const IMPLICATES_AT_MS: u64 = 120_000;

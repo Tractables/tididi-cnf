@@ -210,6 +210,35 @@ fn vtree_build_config_uses_the_callers_whole_remaining_window() {
     );
 }
 
+/// A build in a run with a time limit declares the limit as its budget, as the
+/// run's frontend does, so the wall left before its deadline does not size it.
+#[test]
+fn vtree_build_config_declares_the_runs_limit() {
+    let limit = Some(120_000);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let options = VtreeOptions { time_limit_ms: limit, ..VtreeOptions::default() }.with_deadline(Some(deadline));
+    let config = vitri_vtree_build_config(&options, "portfolio", vitri::config::ComponentPolicy::Whole);
+
+    assert_eq!(config.budget_ms, limit);
+    assert_eq!(config.deadline, Some(deadline));
+    assert_eq!(config.construction_budget, crate::budget::construction_budget(limit));
+    assert_eq!(config.preprocess_clock, crate::budget::preprocess_clock(limit));
+}
+
+/// A build in a run with no time limit keeps the declared budget and the
+/// clock of the settings it starts from.
+#[test]
+fn vtree_build_config_without_a_limit_keeps_the_budget_and_clock() {
+    let clock = vitri::config::PreprocessClock::Deterministic { configured_wall_ms: Some(5_000) };
+    let vitri = vitri::RunConfig { budget_ms: Some(5_000), preprocess_clock: clock, ..vitri::RunConfig::default() };
+    let options = VtreeOptions { vitri, ..VtreeOptions::default() };
+    let config = vitri_vtree_build_config(&options, "portfolio", vitri::config::ComponentPolicy::Whole);
+
+    assert_eq!(config.budget_ms, Some(5_000));
+    assert_eq!(config.preprocess_clock, clock);
+    assert_eq!(config.construction_budget, vitri::config::ConstructionBudget::WholeRemaining);
+}
+
 /// A run with a time limit builds every vtree on a work budget sized from the
 /// limit alone, so a loaded machine stops construction where an idle one does;
 /// a run with none builds without a bound.

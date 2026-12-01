@@ -125,12 +125,8 @@ pub(crate) fn frontend_config(
     deadline: Option<std::time::Instant>,
     arjun: bool,
 ) -> vitri::RunConfig {
-    let mut config = parent.vitri.clone();
-    config.budget_ms = parent.time_limit_ms;
-    config.deadline = deadline;
+    let mut config = crate::budget::timed(&parent.vitri, parent.time_limit_ms, deadline);
     config.implicates_ms = None;
-    config.construction_budget = crate::budget::construction_budget(parent.time_limit_ms);
-    config.preprocess_clock = crate::budget::preprocess_clock(parent.time_limit_ms);
     config.mode = Some(mode);
     config.stages.simplify = parent.preprocess_level == PreprocessLevel::Full;
     // Only an enabled stage that probes at all takes the budget: a simplify

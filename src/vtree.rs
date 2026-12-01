@@ -49,11 +49,11 @@ pub struct VtreeOptions {
     /// finished trees ([`VtreeBuild::implied`], [`Component::implied`]);
     /// `None` runs no pass. Set by [`Self::with_implied_clauses`].
     pub(crate) implicates_ms: Option<u64>,
-    /// How much the construction may spend: the whole window up to
-    /// [`Self::deadline`] by default, the run's work budget
-    /// ([`crate::budget::construction_budget`]) once
-    /// [`Self::with_run_policy`] has set it.
-    pub(crate) construction: vitri::config::ConstructionBudget,
+    /// The run's time limit, which sizes the request's time fields
+    /// ([`crate::budget::timed`]): `None`, the default, builds in the whole
+    /// window up to [`Self::deadline`]; [`Self::with_run_settings`] sets the
+    /// run's.
+    pub(crate) time_limit_ms: Option<u64>,
     /// The vitri settings every request starts from: vitri's defaults, or
     /// the run's once [`Self::with_run_settings`] has set them. A request is
     /// a clone of them with only what the construction owns set over them
@@ -72,7 +72,7 @@ impl Default for VtreeOptions {
             portfolio_history: vitri::decompose::PortfolioBuildHistory::default(),
             source_structure_profile: None,
             implicates_ms: None,
-            construction: vitri::config::ConstructionBudget::WholeRemaining,
+            time_limit_ms: None,
             vitri: vitri::RunConfig::default(),
         }
     }
@@ -98,22 +98,22 @@ impl VtreeOptions {
         self
     }
 
-    /// The run's portfolio history, the structure profile of its input, the
-    /// run's construction work budget, which replaces the deadline, and the
-    /// run's vitri settings ([`Self::with_run_settings`]).
+    /// The run's portfolio history, the structure profile of its input, and
+    /// the run's vitri settings and time limit ([`Self::with_run_settings`]).
     #[must_use]
     pub(crate) fn with_run_policy(mut self, config: &Config) -> Self {
         self.portfolio_history = config.portfolio_history.clone();
         self.source_structure_profile = config.source_structure_profile;
-        self.construction = crate::budget::construction_budget(config.time_limit_ms);
         self.with_run_settings(config)
     }
 
     /// Start every request from the run's vitri settings (`Config::vitri`),
-    /// the ones its frontend starts from, rather than from vitri's defaults.
+    /// the ones its frontend starts from, rather than from vitri's defaults,
+    /// under the run's time limit.
     #[must_use]
     pub(crate) fn with_run_settings(mut self, config: &Config) -> Self {
         self.vitri = config.vitri.clone();
+        self.time_limit_ms = config.time_limit_ms;
         self
     }
 
@@ -244,11 +244,10 @@ pub(crate) fn spec_family(spec: &str) -> &str {
 }
 
 /// The vitri request for one construction of `spec` under `options`: a clone
-/// of [`VtreeOptions::vitri`] with the construction's own settings over it.
-/// The construction runs under `options.construction`: in the caller's
-/// window, where the caller has carved the absolute construction deadline out
-/// of its run and vitri spends all of what remains of it rather than dividing
-/// it again, or under a work budget, which ignores the deadline.
+/// of [`VtreeOptions::vitri`] with the construction's own settings over it
+/// and the time fields of the run's limit ([`crate::budget::timed`]): under a
+/// limit, the construction's work budget, with `options.deadline` as the
+/// backstop; without one, all of the caller's window up to the deadline.
 ///
 /// `spec` goes to vitri as written; the caller supplies every policy that has
 /// a vitri representation. A learned tree replaces only a portfolio tree, so
@@ -260,13 +259,11 @@ fn vitri_vtree_build_config(
     components: vitri::config::ComponentPolicy,
 ) -> vitri::RunConfig {
     let mut config = vitri::RunConfig {
-        deadline: options.deadline,
         implicates_ms: options.implicates_ms,
-        construction_budget: options.construction,
         vtree_spec: spec.to_owned(),
         components,
         candidates: 1,
-        ..options.vitri.clone()
+        ..crate::budget::timed(&options.vitri, options.time_limit_ms, options.deadline)
     };
     if spec_family(spec) != "portfolio" {
         config.model_order_percent = None;
