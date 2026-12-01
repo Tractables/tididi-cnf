@@ -345,7 +345,7 @@ dependencies = [
 [[package]]
 name = "tididi"
 version = "0.2.0"
-source = "git+https://github.com/Tractables/tididi?branch=main#39745074b0f400a2143996ae21378216c629d4cf"
+source = "git+https://github.com/Tractables/tididi?branch=main#139be0cca31563bdf4138b45a75469e93f68ff9c"
 dependencies = [
  "itoa",
  "num-bigint",
