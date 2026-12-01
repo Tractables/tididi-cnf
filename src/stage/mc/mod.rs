@@ -26,7 +26,7 @@ use vitri::cnf::CnfFormula;
 use crate::output::{AnsweredBy, Attribution, CascadeVtrees, McAnswer, PreprocessReport, Reduction};
 use crate::stage::{RETRY_VTREE_SPEC, Run};
 
-use attempt::{attempt_from_vitri_build, count_attempt, count_reduced};
+use attempt::{Stopped, attempt_from_vitri_build, count_attempt, count_reduced};
 use cascade::{arm_no_sbva_retry, count_primary, count_without_reduction};
 use recovery::{Recovered, Route, count_with_recovery};
 
@@ -101,7 +101,7 @@ fn run_mc_cascade(
         crate::frontend::FrontendVtree::Built(built) => built.bind(run),
         settled => {
             let lift_pow2 = bundle.count_lift.total_pow2();
-            let (count, _) = count_reduced(run, bundle.reduced, settled, lift_pow2, None)?;
+            let (count, _) = count_reduced(run, bundle.reduced, settled, lift_pow2, None).ok()?;
             return Some(McOutcome {
                 count,
                 peak_pairs: 0,
@@ -298,7 +298,7 @@ pub(crate) fn run_mc_streaming(run: &Run<'_>, formula: &CnfFormula) -> Result<Mc
 
     // The first compile streams over the formula's components, building each
     // vtree as the compile reaches it.
-    let compile = || super::count_streaming(run, &reduced, None);
+    let compile = || super::count_streaming(run, &reduced, None).map_err(|give_up| Stopped::of(run, give_up));
     let lift_pow2 = count_lift.total_pow2() as usize;
     count_preprocessed(run, &reduced, record.unsat, lift_pow2, PreprocessReport::of(&telemetry), compile)
 }
@@ -332,7 +332,7 @@ fn count_preprocessed(
     unsat: bool,
     lift_pow2: usize,
     preprocessing: PreprocessReport,
-    compile: impl FnOnce() -> Option<recovery::Counted>,
+    compile: impl FnOnce() -> Result<recovery::Counted, Stopped>,
 ) -> Result<McAnswer, crate::Error> {
     // Preprocessing that settles the count leaves nothing to compile: no peak,
     // no compile time and no cascade.
@@ -364,7 +364,9 @@ fn count_preprocessed(
     let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
     // Each cofactor streams over its own components, building each vtree, on
     // the run's construction, as the compile reaches it.
-    let cofactor = |run: &Run<'_>, form: &CnfFormula, _: Route| super::count_streaming(run, form, None);
+    let cofactor = |run: &Run<'_>, form: &CnfFormula, _: Route| {
+        super::count_streaming(run, form, None).map_err(|give_up| Stopped::of(run, give_up))
+    };
     let Recovered { count, peak_pairs, answered_by, cascade_ms } =
         count_with_recovery(run, reduced, compile, None, &[Route::Reduced], cofactor)
             .ok_or_else(crate::Error::compile_gave_up)?;

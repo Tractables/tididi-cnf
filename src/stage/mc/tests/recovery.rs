@@ -29,7 +29,7 @@ fn simplify_via_unit_reports_unsat() {
 }
 
 /// A cofactor compile that must not be reached.
-fn no_cofactor(_: &Run<'_>, _: &CnfFormula, _: Route) -> Option<Counted> {
+fn no_cofactor(_: &Run<'_>, _: &CnfFormula, _: Route) -> Result<Counted, Stopped> {
     unreachable!("no cofactor is compiled here")
 }
 
@@ -40,7 +40,7 @@ fn recovery_names_the_first_compile() {
     let eng = &Engine::new();
     let config = fixtures::minimal_config();
     let f = dimacs(2, &[&[1]]);
-    let first = || Some((BigUint::from(2u32), 1024usize));
+    let first = || Ok((BigUint::from(2u32), 1024usize));
     let got = count_with_recovery(&fixtures::run(eng, &config), &f, first, None, &Route::ALL, no_cofactor).unwrap();
     assert_eq!((got.count, got.peak_pairs, got.answered_by), (BigUint::from(2u32), 1024, AnsweredBy::Compile));
 }
@@ -51,10 +51,29 @@ fn recovery_names_the_fallback_that_answers() {
     let eng = &Engine::new();
     let config = fixtures::minimal_config();
     let f = dimacs(2, &[&[1, 2]]);
-    let first = || -> Option<Counted> { panic!("the first compile fails") };
-    let fallbacks = || Some(((BigUint::from(3u32), 0usize), AnsweredBy::SupportEnumeration));
+    let first = || -> Result<Counted, Stopped> { panic!("the first compile fails") };
+    let fallbacks = |_: &Stopped| Some(((BigUint::from(3u32), 0usize), AnsweredBy::SupportEnumeration));
     let got = count_with_recovery(&fixtures::run(eng, &config), &f, first, Some(&fallbacks), &Route::ALL, no_cofactor).unwrap();
     assert_eq!((got.count, got.answered_by), (BigUint::from(3u32), AnsweredBy::SupportEnumeration));
+}
+
+/// The fallbacks are told why the first compile failed, and a first compile
+/// that stopped at the run's limit ends the count with no fallback.
+#[test]
+fn the_fallbacks_read_why_the_first_compile_failed() {
+    let eng = &Engine::new();
+    let config = fixtures::minimal_config();
+    let f = dimacs(2, &[&[1, 2]]);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let fallbacks = |stopped: &Stopped| {
+        seen.borrow_mut().push(stopped.clone());
+        Some(((BigUint::from(3u32), 0usize), AnsweredBy::UnreducedRetry))
+    };
+    let run = fixtures::run(eng, &config);
+    let memory = Stopped::Memory { refused_bytes: Some(1 << 30) };
+    assert!(count_with_recovery(&run, &f, || Err(memory.clone()), Some(&fallbacks), &Route::ALL, no_cofactor).is_some());
+    assert!(count_with_recovery(&run, &f, || Err(Stopped::Limit), Some(&fallbacks), &Route::ALL, no_cofactor).is_none());
+    assert_eq!(seen.into_inner(), [memory]);
 }
 
 /// A count the split assembled is the split's, also when no cofactor
@@ -66,7 +85,7 @@ fn recovery_names_the_split_when_no_cofactor_compiles() {
     let config = fixtures::minimal_config();
     let f = dimacs(1, &[&[1], &[-1]]);
     let calls = std::cell::Cell::new(0u32);
-    let first = || -> Option<Counted> {
+    let first = || -> Result<Counted, Stopped> {
         calls.set(calls.get() + 1);
         panic!("the first compile fails")
     };
@@ -85,9 +104,9 @@ fn a_compile_that_gives_up_with_time_left_is_split() {
     let f = dimacs(3, &[&[1, 2], &[-1, 3]]);
     let cofactor = |run: &Run<'_>, form: &CnfFormula, _: Route| {
         assert!(run.compile.cofactor, "a cofactor compiles as a cofactor's compile");
-        Some((fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0))
+        Ok((fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0))
     };
-    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || None, None, &Route::ALL, cofactor).unwrap();
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
     assert_eq!(got.answered_by, AnsweredBy::ShannonSplit);
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..3));
 }
@@ -102,7 +121,7 @@ fn mc_recovery_honors_past_deadline_without_compiling() {
     let past = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let run = Run { deadline: Some(past), ..fixtures::run(eng, &config) };
     let calls = std::cell::Cell::new(0u32);
-    let first = || -> Option<Counted> {
+    let first = || -> Result<Counted, Stopped> {
         calls.set(calls.get() + 1);
         panic!("compile forced to fail — must not be reached past the deadline");
     };
@@ -124,7 +143,7 @@ fn mc_recovery_skips_the_fallbacks_once_the_wall_passes_mid_attempt() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
     let run = Run { deadline: Some(deadline), ..fixtures::run(eng, &config) };
     let compile_calls = std::cell::Cell::new(0u32);
-    let first = || -> Option<Counted> {
+    let first = || -> Result<Counted, Stopped> {
         compile_calls.set(compile_calls.get() + 1);
         // An attempt (an OOM, say) that eats the rest of the wall before
         // dying.
@@ -134,7 +153,7 @@ fn mc_recovery_skips_the_fallbacks_once_the_wall_passes_mid_attempt() {
         panic!("compile forced to fail after the wall passed");
     };
     let fallbacks_called = std::cell::Cell::new(false);
-    let fallbacks = || {
+    let fallbacks = |_: &Stopped| {
         fallbacks_called.set(true);
         Some(((BigUint::from(1u32), 0), AnsweredBy::UnreducedRetry))
     };
@@ -178,9 +197,9 @@ fn a_depth_where_compiles_fail_is_split_through() {
         };
         let free = (1..=3).filter(|&v| !fixed(v)).count();
         compiles.borrow_mut().push(free);
-        (free == 0).then(|| (fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0))
+        (free == 0).then(|| (fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0)).ok_or(Stopped::Size)
     };
-    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || None, None, &Route::ALL, cofactor).unwrap();
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..6));
     let compiles = compiles.into_inner();
     let failed = compiles.iter().filter(|&&free| free > 0).count();
@@ -198,9 +217,9 @@ fn the_route_that_answers_goes_first() {
     let routes = std::cell::RefCell::new(Vec::new());
     let cofactor = |_: &Run<'_>, form: &CnfFormula, route: Route| {
         routes.borrow_mut().push(route);
-        (route == Route::AsItStands).then(|| (fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0))
+        (route == Route::AsItStands).then(|| (fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0)).ok_or(Stopped::Size)
     };
-    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || None, None, &Route::ALL, cofactor).unwrap();
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..3));
     assert_eq!(routes.into_inner(), [Route::Reduced, Route::AsItStands, Route::AsItStands]);
 }

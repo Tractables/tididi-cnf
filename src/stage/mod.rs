@@ -11,7 +11,8 @@
 //! their counting vtree. `conditioning.rs` is the projected count's
 //! show-variable conditioning and `structured_count.rs` its count over a
 //! separator. Every stage reads the run through [`Run`], a leaf compile that
-//! may panic runs under [`run_isolated`], and the model count and the
+//! may panic runs under [`run_isolated`] or, in the model count, its own
+//! isolation, and the model count and the
 //! weighted projected count share [`count_streaming`]. All of them call
 //! `compile`, `vtree` and `enumeration`; nothing below them calls back up
 //! here.
@@ -25,7 +26,7 @@ use tididi::vtree::VarId;
 use vitri::cnf::CnfFormula;
 
 use crate::budget::vtree_deadline;
-use crate::compile::{CompileRun, model_count_streaming};
+use crate::compile::{CompileRun, GiveUp, model_count_streaming};
 use crate::config::Config;
 use crate::vtree::{VtreeOptions, build_vtree, built_or_give_up, spec_family, split_components};
 
@@ -125,9 +126,9 @@ impl Run<'_> {
 /// Count `formula` by the streaming compile over its components, as
 /// `vtree::split_components` gives them for the run's spec, one component at
 /// a time, forgetting `forget` as [`model_count_streaming`] does, under what
-/// the run sets for each compile; `None` if a component's vtree could not be
-/// built or the compile gave up. Returns the count and the compile's peak
-/// size.
+/// the run sets for each compile. Returns the count and the compile's peak
+/// size, or why the compile gave up; a component whose vtree could not be
+/// built gives up as a compile stopped at its deadline does.
 ///
 /// Each component's vtree is built as the compile reaches it:
 /// `minfill-primal` for a component of at most 30 variables, the run's spec
@@ -135,7 +136,7 @@ impl Run<'_> {
 /// the run's wall now; deriving it per component would leave the total
 /// unbounded. Components build one at a time, so an early one may spend it
 /// all and later ones fall back to vitri's last-resort build.
-fn count_streaming(run: &Run<'_>, formula: &CnfFormula, forget: Option<&[VarId]>) -> Option<(BigUint, usize)> {
+fn count_streaming(run: &Run<'_>, formula: &CnfFormula, forget: Option<&[VarId]>) -> Result<(BigUint, usize), GiveUp> {
     let components = split_components(formula, run.config.vtree_spec());
     let options = VtreeOptions::default()
         .with_deadline(vtree_deadline(run.deadline))
@@ -167,10 +168,10 @@ fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// so the panic becomes an ordinary give-up — the next cascade stage runs, or
 /// the caller scores the instance unsolved — instead of aborting the process.
 ///
-/// The shared panic-isolation seam for leaf compiles: the model count's
-/// compile attempts, the WMC compiles, PMC's first compile and the PWMC
-/// compile route through it. The model count's recovery catches its own
-/// panics, because it does more on one: it splits the formula.
+/// The shared panic-isolation seam for leaf compiles: the WMC compiles, PMC's
+/// first compile and the PWMC compile route through it. The model count
+/// catches its own panics, because it keeps a panic as the reason its
+/// recovery reads.
 fn run_isolated<T>(label: impl std::fmt::Display, f: impl FnOnce() -> Option<T>) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(r) => r,

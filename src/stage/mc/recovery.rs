@@ -77,9 +77,15 @@ use crate::mem::{mapped_bytes, purge_all_arenas, rlimit_as_bytes};
 use crate::output::AnsweredBy;
 use crate::stage::{Run, panic_payload_message};
 
+use super::attempt::Stopped;
+
 /// A compile's answer: the count, in the space of the formula it was handed,
 /// and the largest diagram it reached, in pairs.
 pub(super) type Counted = (BigUint, usize);
+
+/// A caller's fallbacks: handed why the first compile failed, the count and
+/// the stage that answered, or `None`.
+pub(super) type Fallbacks<'f> = dyn Fn(&Stopped) -> Option<(Counted, AnsweredBy)> + 'f;
 
 /// What [`count_with_recovery`] answered: the count, the largest diagram any
 /// of its compiles reached, the stage that produced the count, and the wall
@@ -103,10 +109,10 @@ pub(super) struct Recovered {
 pub(super) fn count_with_recovery(
     run: &Run<'_>,
     formula: &CnfFormula,
-    first: impl FnOnce() -> Option<Counted>,
-    fallbacks: Option<&dyn Fn() -> Option<(Counted, AnsweredBy)>>,
+    first: impl FnOnce() -> Result<Counted, Stopped>,
+    fallbacks: Option<&Fallbacks<'_>>,
     routes: &'static [Route],
-    cofactor: impl Fn(&Run<'_>, &CnfFormula, Route) -> Option<Counted>,
+    cofactor: impl Fn(&Run<'_>, &CnfFormula, Route) -> Result<Counted, Stopped>,
 ) -> Option<Recovered> {
     let started = Instant::now();
     let answered = |(count, peak_pairs): Counted, answered_by: AnsweredBy| {
@@ -117,7 +123,7 @@ pub(super) fn count_with_recovery(
     if deadline_passed(run.deadline) {
         return None;
     }
-    let trigger = match failure(run, first) {
+    let trigger = match failure(first) {
         Ok(counted) => return answered(counted, AnsweredBy::Compile),
         Err(trigger) => trigger?,
     };
@@ -129,25 +135,24 @@ pub(super) fn count_with_recovery(
         // Purge the failed compile's pages so the fallbacks start from a
         // clean allocator state.
         log_and_purge_recovery(run.eng, "[mc] recovery", formula, 0, &format!("the fallbacks first, after: {trigger}"));
-        if let Ok(Some((counted, answered_by))) = panic::catch_unwind(panic::AssertUnwindSafe(fallbacks)) {
+        if let Ok(Some((counted, answered_by))) = panic::catch_unwind(panic::AssertUnwindSafe(|| fallbacks(&trigger))) {
             return answered(counted, answered_by);
         }
     }
     let cofactor_run = Run { compile: CompileRun { cofactor: true, ..run.compile }, ..*run };
     let tally = Tally { offered: routes, ..Tally::default() };
-    let counted = split(&cofactor_run, formula, 0, &[], &cofactor, &tally, &trigger)?;
+    let counted = split(&cofactor_run, formula, 0, &[], &cofactor, &tally, &trigger.to_string())?;
     answered(counted, AnsweredBy::ShannonSplit)
 }
 
-/// `compile` under panic isolation: its answer, or why it failed — the panic's
-/// message, or a give-up with the run's wall left — or `Err(None)` when it
-/// gave up with the wall gone, which ends the count.
-fn failure(run: &Run<'_>, compile: impl FnOnce() -> Option<Counted>) -> Result<Counted, Option<String>> {
+/// `compile` under panic isolation: its answer, or why it failed, or
+/// `Err(None)` when the run's limit passed, which ends the count.
+fn failure(compile: impl FnOnce() -> Result<Counted, Stopped>) -> Result<Counted, Option<Stopped>> {
     match panic::catch_unwind(panic::AssertUnwindSafe(compile)) {
-        Ok(Some(counted)) => Ok(counted),
-        Ok(None) if deadline_passed(run.deadline) => Err(None),
-        Ok(None) => Err(Some("the compile gave up with time left".to_owned())),
-        Err(payload) => Err(Some(panic_payload_message(payload.as_ref()))),
+        Ok(Ok(counted)) => Ok(counted),
+        Ok(Err(Stopped::Limit)) => Err(None),
+        Ok(Err(stopped)) => Err(Some(stopped)),
+        Err(payload) => Err(Some(Stopped::Panicked(panic_payload_message(payload.as_ref())))),
     }
 }
 
@@ -271,7 +276,7 @@ fn count_or_split<F>(
     tally: &Tally,
 ) -> Option<Counted>
 where
-    F: Fn(&Run<'_>, &CnfFormula, Route) -> Option<Counted>,
+    F: Fn(&Run<'_>, &CnfFormula, Route) -> Result<Counted, Stopped>,
 {
     // Past the deadline: stop before any more vtree-build / compile work.
     if deadline_passed(run.deadline) {
@@ -283,7 +288,7 @@ where
     let mut trigger = None;
     let mut failed = Vec::new();
     for route in tally.route_order() {
-        match failure(run, || cofactor(run, formula, route)) {
+        match failure(|| cofactor(run, formula, route)) {
             Ok(counted) => {
                 tally.record_routes(&failed, Some(route));
                 tally.record_depth(depth, true);
@@ -298,7 +303,7 @@ where
     tally.record_routes(&failed, None);
     tally.record_depth(depth, false);
     let trigger = trigger.expect("the split always tries one route");
-    split(run, formula, depth, branched, cofactor, tally, &trigger)
+    split(run, formula, depth, branched, cofactor, tally, &trigger.to_string())
 }
 
 /// The split itself: branch on one variable, BCP-close both cofactors, count
@@ -313,7 +318,7 @@ fn split<F>(
     trigger: &str,
 ) -> Option<Counted>
 where
-    F: Fn(&Run<'_>, &CnfFormula, Route) -> Option<Counted>,
+    F: Fn(&Run<'_>, &CnfFormula, Route) -> Result<Counted, Stopped>,
 {
     // Log trigger + purge jemalloc pages from the just-failed compile.
     log_and_purge_recovery(run.eng, "[mc] shannon-split", formula, depth, &format!("split, after: {trigger}"));

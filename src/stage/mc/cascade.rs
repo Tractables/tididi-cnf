@@ -29,7 +29,7 @@ use super::windows::{
     bisect_retry_deadline, monotone_reduction_window, no_sbva_retry_window, primary_compile_deadline,
     unreduced_retry_window,
 };
-use super::attempt::{attempt_from_vitri_build, attempt_on, count_attempt, count_reduced};
+use super::attempt::{Stopped, attempt_from_vitri_build, attempt_on, count_attempt, count_reduced};
 use super::recovery::{Counted, Recovered, Route, count_with_recovery};
 use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
 
@@ -107,6 +107,8 @@ struct Cascade<'a, 's> {
     pick: Option<&'a str>,
     /// The first compile's own deadline, when it was armed.
     primary_deadline: Option<Instant>,
+    /// Why the first compile gave no count.
+    stopped: Option<&'a Stopped>,
     /// The run's input for [`Fallback::NoSbvaRetry`], when it is armed.
     no_sbva: Option<&'a NoSbvaRoute<'a>>,
     /// The frontend session that produced `formula`.
@@ -126,6 +128,7 @@ impl<'a, 's> Cascade<'a, 's> {
             kept: None,
             pick: None,
             primary_deadline: None,
+            stopped: None,
             no_sbva: None,
             session: None,
             monotone: false,
@@ -156,7 +159,8 @@ impl Fallback {
     fn runs(self, cx: &Cascade<'_, '_>) -> bool {
         match self {
             Fallback::BisectRetry => {
-                cx.kept.is_some() && bisect_retry_applies(cx.run.config.explicit_vtree(), cx.pick, None, Instant::now())
+                cx.kept.is_some()
+                    && bisect_retry_applies(cx.run.config.explicit_vtree(), cx.pick, cx.primary_deadline, Instant::now())
             }
             Fallback::NoSbvaRetry => cx.no_sbva.is_some(),
             Fallback::SupportEnum(ProbeMode::Resume) => cx.enumerated == Some(EnumOutcome::Deferred),
@@ -211,13 +215,14 @@ impl Fallback {
             Fallback::BisectRetry => {
                 let ar = cx.kept?;
                 eprintln!(
-                    "[mc] bisect-retry: the compile on {} ran out of memory; compiling the reduction once more on \
+                    "[mc] bisect-retry: the compile on {} failed ({}); compiling the reduction once more on \
                      {RETRY_VTREE_SPEC} ({})",
                     cx.pick.unwrap_or(run.config.vtree_spec()),
+                    cx.stopped.map_or_else(|| "no reason given".to_owned(), Stopped::to_string),
                     window.until.map_or_else(|| "no time limit".to_owned(), |_| format!("{}s left", window.reserve.as_secs())),
                 );
                 let attempt = attempt_on(&run, &ar.formula, RETRY_VTREE_SPEC, ar.lift_pow2, window.until)?;
-                let counted = count_attempt(&run, attempt, window.until)?;
+                let counted = count_attempt(&run, attempt, window.until).ok()?;
                 eprintln!("[mc] bisect-retry: counted in {}ms", now.elapsed().as_millis());
                 Some(counted)
             }
@@ -255,9 +260,10 @@ impl Fallback {
 /// run's frontend, vitri's preprocessing, then the compile on the vtree vitri
 /// pairs with its reduction, with no implied clauses, the reduction's lift
 /// folded, so the count is in the cofactor's space. A cofactor the
-/// preprocessing settles needs no compile; a frontend that fails gives up
-/// with `None`, as a compile that gives up does. The run's wall bounds both.
-pub(super) fn count_cofactor(run: &Run<'_>, form: &CnfFormula, route: Route) -> Option<Counted> {
+/// preprocessing settles needs no compile; a frontend or a tree construction
+/// that fails starts none ([`Stopped::NotStarted`]). The run's wall bounds
+/// both.
+pub(super) fn count_cofactor(run: &Run<'_>, form: &CnfFormula, route: Route) -> Result<Counted, Stopped> {
     if route == Route::AsItStands {
         // A failed compile's scratch and dirty pages go back first, as before
         // any compile that follows a failed one.
@@ -267,7 +273,10 @@ pub(super) fn count_cofactor(run: &Run<'_>, form: &CnfFormula, route: Route) -> 
             form.num_vars(),
             form.clauses().len(),
         );
-        return count_attempt(run, attempt_on(run, form, PORTFOLIO_VTREE_SPEC, 0, run.deadline)?, run.deadline);
+        let Some(attempt) = attempt_on(run, form, PORTFOLIO_VTREE_SPEC, 0, run.deadline) else {
+            return Err(Stopped::not_started(run));
+        };
+        return count_attempt(run, attempt, run.deadline);
     }
     let counted = crate::frontend::with_mc_frontend(
         form,
@@ -289,7 +298,7 @@ pub(super) fn count_cofactor(run: &Run<'_>, form: &CnfFormula, route: Route) -> 
     );
     counted.unwrap_or_else(|error| {
         eprintln!("[mc] shannon-split: vitri's frontend failed on a cofactor: {error}");
-        None
+        Err(Stopped::not_started(run))
     })
 }
 
@@ -356,7 +365,7 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Win
                 prepared.reduced.num_vars(),
                 prepared.reduced.clauses().len(),
             );
-            count_reduced(run, prepared.reduced, attempt.vtree, lift_pow2, window.until)
+            count_reduced(run, prepared.reduced, attempt.vtree, lift_pow2, window.until).ok()
         },
     );
     let (count, peak_pairs) = counted.unwrap_or_else(|error| {
@@ -404,7 +413,7 @@ fn unreduced_retry(cx: &Cascade<'_, '_>, window: Window, now: Instant) -> Option
     // The window bounds the retry's vtree construction too, not the looser
     // program deadline. The formula is compiled as it is: no lift to fold.
     let attempt = attempt_on(run, cx.formula, PORTFOLIO_VTREE_SPEC, 0, window.until)?;
-    let counted = count_attempt(run, attempt, window.until)?;
+    let counted = count_attempt(run, attempt, window.until).ok()?;
     eprintln!("[mc] unreduced-retry: counted");
     Some(counted)
 }
@@ -460,11 +469,11 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
         return None;
     }
     let counted = count_reduced(&run, reduced, vtree, arjun_pow2, Some(stage_deadline));
-    if counted.is_none() {
-        eprintln!("[mc] monotone-reduction: the compile of the reduction gave up");
+    if let Err(stopped) = &counted {
+        eprintln!("[mc] monotone-reduction: the compile of the reduction gave up: {stopped}");
         release_failed_compile(run.eng);
     }
-    counted
+    counted.ok()
 }
 
 /// Whether `reduction` leaves the compile `form` itself: as many variables
@@ -494,7 +503,7 @@ pub(super) fn count_primary(
     let first = || {
         let primary = attempt_from_vitri_build(ar.formula.clone(), vtree, ar.lift_pow2);
         let counted = count_attempt(run, primary, primary_deadline.or(run.deadline));
-        if counted.is_none() && primary_deadline.is_some_and(|d| Instant::now() >= d) {
+        if counted == Err(Stopped::OwnDeadline) {
             eprintln!("[mc] compile: reached its deadline — the fallbacks run on the reserved time");
         }
         counted
@@ -502,11 +511,12 @@ pub(super) fn count_primary(
     // The tree is named before the compile starts, as the plain compile does,
     // so a run that gives up still says which tree it was on.
     let pick = run.announce_tree("[mc] compile: start", " on ");
-    let fallbacks = || {
+    let fallbacks = |stopped: &Stopped| {
         Cascade {
             kept: Some(&ar),
             pick: pick.as_deref(),
             primary_deadline,
+            stopped: Some(stopped),
             no_sbva: no_sbva.as_ref(),
             ..Cascade::new(run, compile_formula)
         }
@@ -530,7 +540,7 @@ pub(super) fn count_without_reduction(
     // that gives up still says which tree it was on.
     run.announce_tree("[mc] compile: no kept reduction — compiling the simplified formula", " on ");
     let first = || count_attempt(run, attempt_from_vitri_build(formula.clone(), vtree, 0), run.deadline);
-    let fallbacks = || {
+    let fallbacks = |_: &Stopped| {
         Cascade { session: Some(session), monotone, ..Cascade::new(run, &formula) }.run(&NOT_KEPT)
     };
     count_with_recovery(run, &formula, first, Some(&fallbacks), &Route::ALL, count_cofactor)

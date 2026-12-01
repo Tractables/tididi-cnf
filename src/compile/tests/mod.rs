@@ -36,7 +36,7 @@ fn streaming_loop_installs_the_wall_guard_for_a_direct_caller() {
         Some(portfolio(sub))
     };
     let counted = model_count_streaming(eng, &formula, &components, build, None, Some(deadline), CompileRun::default());
-    assert!(counted.is_some(), "the component compiles well inside its deadline");
+    assert!(counted.is_ok(), "the component compiles well inside its deadline");
     assert_eq!(
         armed,
         [Some(StopAt::Time(deadline))],
@@ -59,7 +59,7 @@ fn streaming_cannot_extend_or_clear_the_enclosing_deadline() {
             Some(portfolio(sub))
         };
         let result = model_count_streaming(eng, &formula, &components, build, None, child, CompileRun::default());
-        assert!(result.is_none(), "a nested compile escaped an expired enclosing deadline");
+        assert_eq!(result, Err(GiveUp::Stopped), "a nested compile escaped an expired enclosing deadline");
         assert!(observed.iter().all(|stop| *stop == Some(StopAt::Time(outer))));
         assert_eq!(eng.limits().armed().stop_rules().unconditional, Some(StopAt::Time(outer)));
     }

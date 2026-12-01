@@ -159,14 +159,22 @@ impl GiveUp {
 ///
 /// On [`GiveUp::Invalid`]: the crate built inputs that do not fit together.
 pub(crate) fn settle<T>(result: Result<T, GiveUp>) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
+    reported(result).ok()
+}
+
+/// As [`settle`], for a caller that reads why the compile gave up: the
+/// give-up is reported and returned.
+///
+/// # Panics
+///
+/// On [`GiveUp::Invalid`], as [`settle`].
+pub(crate) fn reported<T>(result: Result<T, GiveUp>) -> Result<T, GiveUp> {
+    match &result {
         Err(GiveUp::Invalid(why)) => panic!("the crate built a compile input that does not fit: {why}"),
-        Err(give_up) => {
-            give_up.report();
-            None
-        }
+        Err(give_up) => give_up.report(),
+        Ok(_) => {}
     }
+    result
 }
 
 impl std::fmt::Display for GiveUp {
@@ -520,9 +528,10 @@ pub(crate) fn weighted_count(
 /// # Returns
 ///
 /// The count and the largest diagram size any component's compile reached, in
-/// pairs; or `None` when `build_sub_vtree` built no vtree for a component, or
-/// a component's compile gave up, at `deadline` or refused under the batch
-/// limits (a refusal is reported on stderr).
+/// pairs; or why it gave up: a component's compile stopped at `deadline` or
+/// was refused under the batch limits (a refusal is reported on stderr), or
+/// `build_sub_vtree` built no vtree for a component, which gives up as a
+/// stop at the deadline does.
 pub(crate) fn model_count_streaming<F>(
     eng: &Engine,
     formula: &CnfFormula,
@@ -531,14 +540,14 @@ pub(crate) fn model_count_streaming<F>(
     forget: Option<&[VarId]>,
     deadline: Option<Instant>,
     run: CompileRun<'_>,
-) -> Option<(BigUint, usize)>
+) -> Result<(BigUint, usize), GiveUp>
 where
     F: FnMut(&CnfFormula) -> Option<Arc<Vtree>>,
 {
-    let forget = settle(forget.map(|vars| formula_vars(formula, vars)).transpose())?;
+    let forget = reported(forget.map(|vars| formula_vars(formula, vars)).transpose())?;
 
     if formula.clauses().is_empty() {
-        return Some((
+        return Ok((
             BigUint::from(1u32) << component::streaming_free_var_count(formula, &[], forget.as_ref()),
             0,
         ));
@@ -552,29 +561,29 @@ where
     let mut peak = 0usize;
     for comp in components {
         if deadline_passed(deadline) {
-            return None;
+            return Err(GiveUp::Stopped);
         }
         component::remap_component_clauses_into(scratch, formula, comp);
         let sub_formula = scratch.sub();
-        let sub_vtree = build_sub_vtree(sub_formula)?;
-        settle(component::check_vtree(sub_formula.num_vars(), &sub_vtree))?;
+        let sub_vtree = build_sub_vtree(sub_formula).ok_or(GiveUp::Stopped)?;
+        reported(component::check_vtree(sub_formula.num_vars(), &sub_vtree))?;
         let home = Home::new(eng.bind_vtree(Arc::unwrap_or_clone(sub_vtree)));
         // The projected variables, in this component's local numbering.
         let comp_forget =
             forget.as_ref().map(|forget| component::local_vars_in(&comp.local_to_global, forget));
         let output = comp_forget.as_ref().map_or(PassOutput::Count, PassOutput::ProjectedCount);
         let job = CompileJob { deadline, output, run };
-        let compiled = settle(compile_component(eng, sub_formula, &home, job))?;
-        let sub_count = compiled.projected_count(eng).ok()?;
+        let compiled = reported(compile_component(eng, sub_formula, &home, job))?;
+        let sub_count = compiled.projected_count(eng).map_err(|_| GiveUp::OutOfMemory)?;
         peak = peak.max(compiled.peak_pairs);
         // A zero component zeroes the product: skip the rest of the loop.
         if sub_count == BigUint::ZERO {
-            return Some((sub_count, peak));
+            return Ok((sub_count, peak));
         }
         total *= sub_count;
     }
     total <<= component::streaming_free_var_count(formula, components, forget.as_ref());
-    Some((total, peak))
+    Ok((total, peak))
 }
 
 #[cfg(test)]
