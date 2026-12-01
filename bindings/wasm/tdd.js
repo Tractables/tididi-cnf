@@ -7,7 +7,8 @@
 // node of an internal level is a list of pairs, each joining a node of the
 // left child level to a node of the right one: the pair is the conjunction
 // of the two, and the node the disjunction of its pairs. The vtree is what
-// vitri's `parseVtree` (vtree.js) returns.
+// vitri's `parseVtree` (vtree.js) returns; a diagram read onto it has a level
+// for each of its nodes, whichever variables the diagram uses.
 
 import { isLeaf, isUnder } from "./vtree.js";
 
@@ -18,61 +19,148 @@ export const NEGATIVE = 2;
 
 const isCount = (token) => /^\d+$/.test(token);
 
-// The diagram `text` holds, on `tree`: `levels[t]` lists the nodes of
+// The diagram `text` holds, read onto `tree`: `levels[t]` lists the nodes of
 // internal level t, each an Int32Array of its pairs [l0, r0, l1, r1, ...],
 // and `output` is the output node of the root level, or null for the false
-// diagram. The checks are that the records describe `tree`, that every pair
-// names nodes that exist, and that the output does. Returns {error} for text
-// that is not such a diagram.
+// diagram.
+//
+// The library writes a diagram over the projection of the vtree on the
+// variables it uses, with that projection's own node ids, and the constant
+// true over no node at all (`ONE`). A projection node stands at the vtree node
+// that joins its leaves. The levels between it and its parent's level, and the
+// levels over no variable the diagram uses, are filled in: a level above the
+// node holds it as one pair with true on the other side, and a level over
+// unused variables holds true.
+//
+// The checks are that the records' leaves are leaves of `tree`, that their
+// internal nodes split them as `tree` does, that every pair names nodes that
+// exist, and that the output does. Returns {error} for text that is not such
+// a diagram.
 export function parseTdd(text, tree) {
-  const levels = Array.from({ length: tree.count }, () => []);
-  const size = (t) => (isLeaf(tree, t) ? 3 : levels[t].length);
-  let output;
-  let problem = false;
+  let header = null;
+  const leafOf = new Map();
+  const records = [];
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (line === "" || line.startsWith("c")) continue;
     const fields = line.split(/\s+/);
     const where = `line ${i + 1}`;
-    if (!problem) {
+    if (header === null) {
       const numbers = fields.slice(2);
-      const counts = numbers.every((field, k) => isCount(field) || (k === 4 && field === "ZERO"));
+      const counts = numbers.every((field, k) => isCount(field) || (k === 4 && (field === "ZERO" || field === "ONE")));
       if (fields[0] !== "p" || fields[1] !== "tdd" || numbers.length !== 5 || !counts) {
         return { error: `${where} is not the p tdd line` };
       }
-      const [version, leaves, nodes, outVtree] = numbers.slice(0, 4).map(Number);
+      const [version, leaves, nodes, root] = numbers.slice(0, 4).map(Number);
       if (version !== 1) return { error: `format version ${version} is not one this page reads` };
-      if (leaves !== tree.leaves[tree.root] || nodes !== tree.count || outVtree !== tree.root) {
+      if (leaves > tree.leaves[tree.root] || nodes > tree.count || (nodes > 0 && root >= nodes)) {
         return { error: "the diagram is on another vtree" };
       }
-      output = fields[6] === "ZERO" ? null : Number(fields[6]);
-      problem = true;
+      if (fields[6] === "ONE" && nodes !== 0) return { error: `${where}: ONE is the true diagram over no node` };
+      header = { nodes, root, output: fields[6] };
       continue;
     }
     const [kind, ...numbers] = fields;
     if (!numbers.every(isCount)) return { error: `${where} holds a field that is not a number` };
     const [a, b, c, ...pairs] = numbers.map(Number);
     if (kind === "L") {
-      if (numbers.length !== 2 || a >= tree.count || !isLeaf(tree, a) || tree.variable[a] !== b) {
-        return { error: `${where} names a leaf the vtree does not have` };
-      }
+      if (numbers.length !== 2 || a >= header.nodes || leafOf.has(a)) return { error: `${where} is not a new leaf record` };
+      leafOf.set(a, b);
     } else if (kind === "I") {
-      if (numbers.length < 3 || a >= tree.count || isLeaf(tree, a) || tree.left[a] !== b || tree.right[a] !== c) {
-        return { error: `${where} names an internal node the vtree does not have` };
-      }
+      if (numbers.length < 3 || a >= header.nodes) return { error: `${where} names a node the diagram's vtree does not have` };
       if (pairs.length === 0 || pairs.length % 2 !== 0) return { error: `${where} does not hold whole pairs` };
-      if (pairs.some((node, k) => node >= size(k % 2 === 0 ? b : c))) {
-        return { error: `${where} pairs a node its child level does not have` };
-      }
-      levels[a].push(Int32Array.from(pairs));
+      records.push({ node: a, left: b, right: c, pairs, where });
     } else {
       return { error: `${where} is not a p, L or I record` };
     }
   }
-  if (!problem) return { error: "there is no p tdd line" };
-  if (output !== null && output >= size(tree.root)) return { error: "the output node does not exist" };
-  return { levels, output };
+  if (header === null) return { error: "there is no p tdd line" };
+
+  const levels = Array.from({ length: tree.count }, () => []);
+  // The pairs each filled-in level holds, so a node is listed once.
+  const filled = Array.from({ length: tree.count }, () => new Map());
+  const fill = (t, pair) => {
+    const key = `${pair[0]} ${pair[1]}`;
+    let node = filled[t].get(key);
+    if (node === undefined) {
+      node = levels[t].length;
+      levels[t].push(Int32Array.from(pair));
+      filled[t].set(key, node);
+    }
+    return node;
+  };
+  const truth = (t) => (isLeaf(tree, t) ? TRUE : fill(t, [truth(tree.left[t]), truth(tree.right[t])]));
+
+  if (header.output === "ZERO") return { levels, output: null };
+  if (header.output === "ONE") return { levels, output: truth(tree.root) };
+
+  // Where each node of the diagram's vtree stands in `tree`, and how many
+  // nodes its level has.
+  const leafAt = new Map();
+  for (let t = 0; t < tree.count; t++) if (isLeaf(tree, t)) leafAt.set(tree.variable[t], t);
+  const children = new Map();
+  const size = new Map();
+  for (const { node, left, right, where } of records) {
+    const known = children.get(node);
+    if (known !== undefined && (known[0] !== left || known[1] !== right)) {
+      return { error: `${where} gives node ${node} other children than an earlier record` };
+    }
+    children.set(node, [left, right]);
+    size.set(node, (size.get(node) ?? 0) + 1);
+  }
+  for (const node of leafOf.keys()) {
+    if (children.has(node)) return { error: `node ${node} of the diagram's vtree is both a leaf and internal` };
+    size.set(node, 3);
+  }
+  const home = new Map();
+  const place = (node) => {
+    if (home.has(node)) return home.get(node);
+    home.set(node, -1);
+    let at = -1;
+    if (leafOf.has(node)) {
+      at = leafAt.get(leafOf.get(node)) ?? -1;
+    } else if (children.has(node)) {
+      const [l, r] = children.get(node).map(place);
+      if (l >= 0 && r >= 0) {
+        at = l;
+        while (at >= 0 && !isUnder(tree, r, at)) at = tree.parent[at];
+        if (at >= 0 && !(isUnder(tree, l, tree.left[at]) && isUnder(tree, r, tree.right[at]))) at = -1;
+      }
+    }
+    home.set(node, at);
+    return at;
+  };
+  for (const node of size.keys()) {
+    if (place(node) < 0) return { error: "the diagram is on another vtree" };
+  }
+  if (!size.has(header.root)) return { error: "the diagram's root level has no node" };
+
+  // Node `local` of the diagram's level `node`, as a node of level t at or
+  // above where that level stands.
+  const lift = (node, local, t) => {
+    const at = home.get(node);
+    if (at === t) return local;
+    return isUnder(tree, at, tree.left[t])
+      ? fill(t, [lift(node, local, tree.left[t]), truth(tree.right[t])])
+      : fill(t, [truth(tree.left[t]), lift(node, local, tree.right[t])]);
+  };
+  // Records are read in file order, so each level's nodes keep the order of
+  // their records, which is how pairs number them.
+  for (const { node, left, right, pairs, where } of records) {
+    if (!size.has(left) || !size.has(right)) return { error: `${where} names a child level the diagram does not have` };
+    if (pairs.some((local, k) => local >= size.get(k % 2 === 0 ? left : right))) {
+      return { error: `${where} pairs a node its child level does not have` };
+    }
+    const t = home.get(node);
+    const lifted = pairs.map((local, k) =>
+      k % 2 === 0 ? lift(left, local, tree.left[t]) : lift(right, local, tree.right[t]),
+    );
+    levels[t].push(Int32Array.from(lifted));
+  }
+  const output = Number(header.output);
+  if (output >= size.get(header.root)) return { error: "the output node does not exist" };
+  return { levels, output: lift(header.root, output, tree.root) };
 }
 
 // The value of every node, `values[t][node]`: `leaf(variable)` gives a leaf
