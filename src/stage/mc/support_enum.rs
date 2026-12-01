@@ -9,14 +9,14 @@
 //! enumeration is exact; the estimate below only decides whether to keep
 //! going, and a count is emitted only when the enumeration runs out.
 //!
-//! [`plan_support_enum`] checks the preconditions and carves the window out of
-//! what [`shannon_split_reserve_ms`] leaves the recovery cascade. Then three phases:
+//! [`plan_support_enum`] checks the preconditions and takes what is left of the
+//! run's wall as the window. Then three phases:
 //! **estimate** the feasible-projection count N by random paths
 //! ([`estimate_projected_count`]); **probe** for [`PROBE_WALL_MS`], uncommitted;
 //! **commit** the rest of the window, resuming the probe's solver, when and only
 //! when N̂ ≤ [`COMMIT_MAX_MODELS`]. [`commit_decision`] is asked on the one
 //! estimate before the probe and again at its wall. The estimate only gates; the
-//! reserve rule sets the budget, and [`TALLY_CEILING`] bounds a committed run.
+//! run's wall sets the budget, and [`TALLY_CEILING`] bounds a committed run.
 //!
 //! The design and its cost bounds: `docs/support-enum-stage.md`.
 
@@ -26,8 +26,6 @@ use vitri::cnf::CnfFormula;
 
 use crate::enumeration::{EnumLimits, PathEstimate, show_enum_fastpath};
 use crate::problem::ShowSet;
-
-use super::windows::shannon_split_reserve_ms;
 
 /// How the stage treats its probe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +77,7 @@ const PROBE_WALL_MS: u64 = 180_000;
 
 /// Commit ceiling on the estimated feasible-projection count. An enumeration
 /// whose feasible set is at most a million projections finishes inside the window
-/// the reserve rule leaves; past that it does not, so an N̂ above this is a
+/// the run's wall leaves; past that it does not, so an N̂ above this is a
 /// refusal.
 const COMMIT_MAX_MODELS: f64 = 1_000_000.0;
 
@@ -122,7 +120,7 @@ fn plan_support_enum(
     let Some(remaining_ms) = remaining_ms else {
         return Err("no time limit to budget against");
     };
-    let enum_wall_ms = remaining_ms.saturating_sub(shannon_split_reserve_ms(remaining_ms));
+    let enum_wall_ms = remaining_ms;
     if enum_wall_ms < MIN_ENUM_WALL_MS {
         return Err("too little wall left for a worthwhile enumeration");
     }
@@ -166,7 +164,7 @@ fn n_hat_text(est: &PathEstimate) -> String {
 }
 
 /// Decide whether to enumerate, and hand back the budget: the whole of
-/// `available_ms`, the stage wall still left net of the cascade's reserve.
+/// `available_ms`, the stage wall still left.
 ///
 /// [`run_support_enum`] asks it twice on one estimate: before the probe with
 /// the stage's whole wall and nothing tallied, and at the probe's wall with what

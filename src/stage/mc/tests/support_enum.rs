@@ -37,31 +37,20 @@ fn declines_without_a_wall() {
 
 #[test]
 fn declines_when_the_window_is_too_short() {
-    // 1_000_000 ms left ⇒ reserve max(300k, 250k) = 300k ⇒ wall 700k: admitted.
+    // The window is what is left of the run's wall.
     assert_eq!(
         plan_support_enum(400, Some(1_000_000)),
-        Ok(700_000),
+        Ok(1_000_000),
     );
-    // 899_999 ms left ⇒ reserve 300k ⇒ wall 599_999 < 600k: declined.
     assert_eq!(
-        plan_support_enum(400, Some(899_999)),
+        plan_support_enum(400, Some(599_999)),
         Err("too little wall left for a worthwhile enumeration"),
     );
     // The exact boundary is admitted.
     assert_eq!(
-        plan_support_enum(400, Some(900_000)),
+        plan_support_enum(400, Some(600_000)),
         Ok(600_000),
     );
-}
-
-#[test]
-fn reserve_is_the_larger_of_the_floor_and_a_quarter() {
-    // Below 1_200_000 ms the absolute floor binds…
-    assert_eq!(plan_support_enum(400, Some(1_200_000)), Ok(900_000));
-    // …above it, the proportional quarter does.
-    assert_eq!(plan_support_enum(400, Some(2_600_000)), Ok(1_950_000));
-    // A full 1h wall still leaves recovery a quarter.
-    assert_eq!(plan_support_enum(400, Some(3_600_000)), Ok(2_700_000));
 }
 
 // ── what may bound a committed enumeration ──────────────────────────────

@@ -65,13 +65,12 @@ time, never correctness.
 
 ## What a loss costs
 
-- The stage never touches the cascade's reserve: `plan_support_enum` carves
-  its window out of what `shannon_split_reserve_ms` leaves, and declines when
-  that window is too short.
+- `plan_support_enum` takes what is left of the run's wall as its window, and
+  declines when that window is too short.
 - A candidate the estimate rejects costs the estimator only.
 - A candidate the estimate admits and the probe cannot finish costs both,
-  each within its own time budget, and the cascade continues on the reserve
-  plus the unspent window.
+  each within its own time budget, and the cascade continues on the unspent
+  window.
 - A wrong commit is bounded by the window and by `TALLY_CEILING`, which does
   not depend on the estimate. The deadline holds inside a solve too, through
   the terminator the engine connects when a caller supervises the
