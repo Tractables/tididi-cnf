@@ -53,12 +53,12 @@ impl ReachScratch {
             let (left, right) = vtree.children(t);
             let sides = [(left, tdd.level(left).child_decoder()), (right, tdd.level(right).child_decoder())];
             let mut here = 0;
-            for (i, node) in level.nodes().iter().enumerate() {
+            for i in 0..level.nodes().len() {
                 if !self.marks[base + i] {
                     continue;
                 }
                 here += 1;
-                for pair in level.pairs_iter_of(&node) {
+                for (pair, _) in level.node_pairs(i) {
                     for (&(child, decoder), side) in sides.iter().zip([pair.left, pair.right]) {
                         let child_base = self.offset[child.idx()];
                         if child_base != usize::MAX
