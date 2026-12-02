@@ -700,6 +700,10 @@ fn feasible_fraction_estimate(formula: &CnfFormula, split: &ShowSplit) -> Option
 /// in seconds while its compile times out, still reaches the enumeration.
 pub(crate) const MAX_ENUM_SHOW: usize = 1024;
 
+/// Census arm: every count by model enumeration is skipped (mc
+/// enumerate-first and support enumeration, pmc and pwmc show enumeration).
+pub(crate) const NO_ENUM: bool = true;
+
 /// The bounds on [`show_enum_fastpath`]'s AllSAT run.
 #[derive(Clone, Copy)]
 pub(crate) struct EnumLimits {

@@ -31,6 +31,9 @@ use crate::problem::{Problem, ShowSet, Unweighted};
 /// answers after an enumeration its model cap stopped.
 fn small_show_gate(formula: &CnfFormula, show: &ShowSet) -> bool {
     const SMALL_SHOW_MAX: usize = 32;
+    if crate::enumeration::NO_ENUM {
+        return false;
+    }
     let cs = constrained_show_count(formula, show);
     if cs <= SMALL_SHOW_MAX {
         eprintln!(
@@ -143,6 +146,9 @@ fn enumerate(run: &Run<'_>, problem: &Problem<Unweighted>, small_show: bool) -> 
     let Some(show) = &problem.show else {
         return Step::Decline;
     };
+    if crate::enumeration::NO_ENUM {
+        return Step::Decline;
+    }
     // The AllSAT wall is half the run's time limit, ~90% behind the
     // small-show gate (Arjun skipped): the compile fallback cannot solve
     // these, and the count forecast applies to the widened wall alike. The
