@@ -21,6 +21,9 @@ step() {
 printf 'Verification source: %s\n' "$(git rev-parse HEAD 2>/dev/null || printf 'unavailable')"
 step 'Debug build' cargo build --locked
 step 'Release build' cargo build --release --locked
+# The documented-output step runs the worked examples with `cargo run
+# --release`; building them here keeps that step to running them.
+step 'Release examples' cargo build --release --locked -p tididi-cnf --examples
 step 'Clippy' cargo clippy --all-targets -p tididi-cnf --locked -- -D warnings
 step 'Rustdoc' env RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }-D warnings" \
   cargo doc --no-deps -p tididi-cnf --locked

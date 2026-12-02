@@ -10,9 +10,9 @@ From the repository root, run before opening a pull request:
 bash .github/scripts/verify.sh
 ```
 
-- The script builds the crate in the debug and release profiles
-  `--locked`, against the committed `Cargo.lock`, runs Clippy and rustdoc
-  with warnings denied, runs the crate's tests and doctests, and runs
+- The script builds the crate in the debug and release profiles and the
+  worked examples in the release profile, all `--locked`, against the
+  committed `Cargo.lock`, runs Clippy and rustdoc with warnings denied, runs the crate's tests and doctests, and runs
   `.github/scripts/check_docs.py` after its self-test: every worked example's
   program, and every command the README and the user guide follow with its
   output, against that output. Each step has a 30-minute limit, and the
