@@ -2,30 +2,25 @@ use super::*;
 use tididi::Engine;
 use crate::test_support::{self as fixtures, dimacs};
 
+/// Conditioning drops the clauses the unit satisfies, shortens the ones it
+/// falsifies a literal of, and takes the forced variables out, renumbering
+/// the rest in order.
 #[test]
-fn simplify_via_unit_drops_satisfied_and_shortens_falsified() {
-    // F = (x0 ∨ x1) ∧ (¬x0 ∨ x2) ∧ (x1 ∨ x2)
-    let f = dimacs(3, &[&[1, 2], &[-1, 3], &[2, 3]]);
-    // Force x0 = true → drop C0 (sat), shorten C1 to (x2) → derived unit
-    // → C2 contains x2 (sat) → drop.
-    let g = simplify_via_unit(&f, Literal::pos(VarId::from_dimacs(1))).expect("not UNSAT");
-    // Remaining non-unit clauses: none. Unit-clauses-reattached: (x0), (x2).
-    let unit_lits: Vec<Literal> = g
-        .clauses()
-        .iter()
-        .filter(|c| c.literals.len() == 1)
-        .map(|c| c.literals[0])
-        .collect();
-    assert!(unit_lits.contains(&Literal::pos(VarId::from_dimacs(1))));
-    assert!(unit_lits.contains(&Literal::pos(VarId::from_dimacs(3))));
+fn condition_takes_the_forced_variables_out() {
+    // F = (x1 ∨ x2) ∧ (¬x1 ∨ x3) ∧ (¬x3 ∨ x4 ∨ x5) ∧ (¬x2 ∨ x5): x1 forces x3.
+    let f = dimacs(5, &[&[1, 2][..], &[-1, 3], &[-3, 4, 5], &[-2, 5]]);
+    let (g, forced) = condition(&f, Literal::pos(VarId::from_dimacs(1))).expect("not UNSAT");
+    assert_eq!(forced, 2);
+    // x2, x4, x5 are left, as x1, x2, x3: (x2 ∨ x3) ∧ (¬x1 ∨ x3).
+    assert_eq!(g, dimacs(3, &[&[2, 3], &[-1, 3]]));
 }
 
 #[test]
-fn simplify_via_unit_reports_unsat() {
+fn condition_reports_unsat() {
     // F = (x0) ∧ (¬x0)
     let f = dimacs(1, &[&[1], &[-1]]);
     // Force x0 = true → ¬x0 clause becomes empty → UNSAT.
-    assert!(simplify_via_unit(&f, Literal::pos(VarId::from_dimacs(1))).is_none());
+    assert!(condition(&f, Literal::pos(VarId::from_dimacs(1))).is_none());
 }
 
 /// A cofactor compile that must not be reached.
@@ -111,6 +106,25 @@ fn a_compile_that_gives_up_with_time_left_is_split() {
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..3));
 }
 
+/// The split hands each cofactor over without the variables its branch
+/// forced, and the counts in the cofactors' smaller spaces sum to the
+/// formula's.
+#[test]
+fn a_cofactor_holds_no_forced_variable() {
+    let eng = &Engine::new();
+    let config = fixtures::minimal_config();
+    // x1 true forces x3 and x4 and leaves x2 free; x1 false forces x2.
+    let f = dimacs(4, &[&[1, 2], &[-1, 3], &[-3, 4]]);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let cofactor = |_: &Run<'_>, form: &CnfFormula, _: Route| {
+        seen.borrow_mut().push((form.num_vars(), form.clauses().len()));
+        Ok((fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0))
+    };
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
+    assert_eq!(seen.into_inner(), [(1, 0), (2, 1)]);
+    assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..4));
+}
+
 /// The cascade honors the run's wall. With it already past, the count
 /// gives up (None) without ever invoking a compile or a Shannon split.
 #[test]
@@ -192,10 +206,8 @@ fn a_depth_where_compiles_fail_is_split_through() {
     );
     let compiles = std::cell::RefCell::new(Vec::new());
     let cofactor = |_: &Run<'_>, form: &CnfFormula, _: Route| {
-        let fixed = |v: i32| {
-            form.clauses().iter().any(|c| c.literals.len() == 1 && c.literals[0].var == VarId::from_dimacs(v))
-        };
-        let free = (1..=3).filter(|&v| !fixed(v)).count();
+        // A cofactor holds x4..x6 and those of x1..x3 no split fixed.
+        let free = form.num_vars() as usize - 3;
         compiles.borrow_mut().push(free);
         (free == 0).then(|| (fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0)).ok_or(Stopped::Size)
     };

@@ -141,7 +141,7 @@ pub(super) fn count_with_recovery(
     }
     let cofactor_run = Run { compile: CompileRun { cofactor: true, ..run.compile }, ..*run };
     let tally = Tally { offered: routes, ..Tally::default() };
-    let counted = split(&cofactor_run, formula, 0, &[], &cofactor, &tally, &trigger.to_string())?;
+    let counted = split(&cofactor_run, formula, 0, &cofactor, &tally, &trigger.to_string())?;
     answered(counted, AnsweredBy::ShannonSplit)
 }
 
@@ -265,13 +265,10 @@ const DEPTH_EVIDENCE: u32 = 2;
 /// compile that fails costs about what one that answers does, and the halves
 /// of a split fit more often. The route that answered more often goes first,
 /// and the other only when it fails ([`Tally::route_order`]).
-///
-/// `branched` holds the variables the enclosing splits fixed.
 fn count_or_split<F>(
     run: &Run<'_>,
     formula: &CnfFormula,
     depth: u32,
-    branched: &[VarId],
     cofactor: &F,
     tally: &Tally,
 ) -> Option<Counted>
@@ -283,7 +280,7 @@ where
         return None;
     }
     if let Some(why) = tally.skip_depth(depth) {
-        return split(run, formula, depth, branched, cofactor, tally, &format!("no compile: {why}"));
+        return split(run, formula, depth, cofactor, tally, &format!("no compile: {why}"));
     }
     let mut trigger = None;
     let mut failed = Vec::new();
@@ -303,7 +300,7 @@ where
     tally.record_routes(&failed, None);
     tally.record_depth(depth, false);
     let trigger = trigger.expect("the split always tries one route");
-    split(run, formula, depth, branched, cofactor, tally, &trigger.to_string())
+    split(run, formula, depth, cofactor, tally, &trigger.to_string())
 }
 
 /// The split itself: branch on one variable, BCP-close both cofactors, count
@@ -312,7 +309,6 @@ fn split<F>(
     run: &Run<'_>,
     formula: &CnfFormula,
     depth: u32,
-    branched: &[VarId],
     cofactor: &F,
     tally: &Tally,
     trigger: &str,
@@ -328,21 +324,13 @@ where
         eprintln!("[mc] shannon-split: {}s left", deadline.saturating_duration_since(Instant::now()).as_secs());
     }
 
-    // Branch on the most frequent variable no enclosing split fixed, lowest
-    // index on a tie, so every recovery level strictly shrinks the
-    // unassigned-variable space.
-    let mut ancestor = vec![false; formula.num_vars() as usize];
-    for v in branched {
-        ancestor[v.idx()] = true;
-    }
-    let Some(var) = most_frequent_var(formula, 0, |idx| !ancestor[idx]) else {
+    // Branch on the most frequent variable, lowest index on a tie. A cofactor
+    // holds no variable an enclosing split fixed ([`condition`]).
+    let Some(var) = most_frequent_var(formula, 0, |_| true) else {
         eprintln!("[mc] shannon-split: no variable left to branch on; giving up");
         return None;
     };
     eprintln!("[mc] shannon-split: branching on var {} → 2 children", var.get());
-    let mut child_branched: Vec<VarId> = Vec::with_capacity(branched.len() + 1);
-    child_branched.extend_from_slice(branched);
-    child_branched.push(var);
 
     // Both cofactors UNSAT ⇒ formula UNSAT ⇒ zero models.
     let mut acc: Counted = (BigUint::ZERO, 0);
@@ -356,12 +344,18 @@ where
             eprintln!("[mc] shannon-split: the time limit passed mid-split; giving up");
             return None;
         }
-        let Some(sub) = simplify_via_unit(formula, unit) else {
+        let Some((sub, forced)) = condition(formula, unit) else {
             // UNSAT child — contributes 0. Skip the compile.
             eprintln!("[mc] shannon-split: child {}/2: UNSAT after BCP — 0 models", child_idx + 1);
             continue;
         };
-        let (count, peak) = count_or_split(run, &sub, depth + 1, &child_branched, cofactor, tally)?;
+        eprintln!(
+            "[mc] shannon-split: child {}/2: {forced} variables forced and taken out, {}v/{}c left",
+            child_idx + 1,
+            sub.num_vars(),
+            sub.clauses().len(),
+        );
+        let (count, peak) = count_or_split(run, &sub, depth + 1, cofactor, tally)?;
         // Purge between siblings so the next cofactor doesn't inherit this
         // one's retained extents.
         let _ = purge_all_arenas();
@@ -423,46 +417,39 @@ fn log_and_purge_recovery(eng: &tididi::Engine, tag: &str, formula: &CnfFormula,
     );
 }
 
-/// Simplify `formula ∧ unit` via BCP closure, returning the simplified CNF
-/// (or `None` if the conjunction is UNSAT).
+/// The cofactor `formula ∧ unit`, closed under unit propagation, with the
+/// variables the propagation forced taken out and the rest renumbered in
+/// order, and how many it forced; `None` when the propagation refutes it.
 ///
-/// Mechanism:
-/// 1. Clone the original clauses and append `unit` as a unit clause.
-/// 2. Ask vitri's unit-propagation operation for the fixpoint —
-///    satisfied clauses drop, falsified literals shorten, derived units
-///    cascade.
-/// 3. If the closure produced an empty clause, the formula is UNSAT
-///    under the unit assignment → return `None` (caller skips the child,
-///    it contributes 0 models).
-/// 4. Append the (post-propagation) forced literals back as unit clauses
-///    so the residual formula still constrains them — this preserves
-///    `num_vars` semantics: model count over `[num_vars]` is unchanged
-///    by the BCP rewrite (the unit clauses pin each forced var to one
-///    polarity ×1 rather than ×2).
-///
-/// Propagating rather than only appending the unit means downstream
-/// component detection and vtree construction see the *real* residual
-/// occurrence graph: a clause `(x ∨ y ∨ z)` with `x` forced true is
-/// dropped entirely, not kept verbatim; a binary `(x ∨ y)` with `x`
-/// forced false collapses to a derived unit `(y)` that may cascade
-/// further. On dense recovery sub-formulas, this can shrink support
-/// significantly even when the surface var count is unchanged.
-fn simplify_via_unit(formula: &CnfFormula, unit: Literal) -> Option<CnfFormula> {
+/// A forced variable takes one value in every model, so taking it out leaves
+/// the count unchanged, and the compile meets no unit clause to count as a
+/// component of its own. A variable the propagation left in no clause without
+/// forcing it stays, free. Propagation drops each clause it satisfies and
+/// shortens each one it falsifies a literal of, so component detection and
+/// the vtree see the cofactor's real occurrence graph. The branching variable
+/// is forced, so the cofactor has fewer variables than `formula`.
+fn condition(formula: &CnfFormula, unit: Literal) -> Option<(CnfFormula, usize)> {
     let seeded = with_unit(formula, unit);
     let vitri::cnf::UnitPropagation { residual, forced } = vitri::cnf::propagate_units(&seeded);
     if crate::formula::has_empty_clause(&residual) {
         return None;
     }
-    let mut clauses = residual.into_clauses();
-    // Re-pin every BCP-derived forced literal as a unit clause so the
-    // residual CNF still binds the variable (preserves `num_vars` semantics).
+    let mut renumbered = vec![Some(VarId::from_idx(0)); formula.num_vars() as usize];
     for lit in &forced {
-        clauses.push(Clause::new(vec![*lit]));
+        renumbered[lit.var.idx()] = None;
     }
-    Some(
-        CnfFormula::new(formula.num_vars(), clauses)
-            .expect("propagation names no variable the seeded formula did not"),
-    )
+    let mut kept = 0;
+    for slot in renumbered.iter_mut().filter(|slot| slot.is_some()) {
+        *slot = Some(VarId::from_idx(kept));
+        kept += 1;
+    }
+    let renumber = |lit: &Literal| {
+        let var = renumbered[lit.var.idx()].expect("propagation leaves no forced variable in a clause");
+        Literal::new(var, lit.positive)
+    };
+    let clauses = residual.into_clauses().iter().map(|clause| Clause::new(clause.literals.iter().map(renumber).collect())).collect();
+    let cofactor = CnfFormula::new(kept as u32, clauses).expect("the renumbering names only kept variables");
+    Some((cofactor, forced.len()))
 }
 
 #[cfg(test)]
