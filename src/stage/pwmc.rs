@@ -11,6 +11,9 @@ use std::time::Instant;
 use vitri::cnf::CnfFormula;
 
 use super::{Run, run_isolated};
+
+#[path = "pwmc_show_first.rs"]
+mod show_first;
 use super::projected::{
     CountVtree, Stage, Step, Trace, counting_vtree, enumerate_show, projected_arjun_budget_ms, projection_step,
     run_projected_bundle, run_stages, trivial_residual,
@@ -112,10 +115,14 @@ fn pwmc_show_enum_fastpath(
         }
     };
     if crate::enumeration::no_enum() {
-        // to16: `TIDIDI_NO_ENUM=showfirst` puts the show-first diagram in the
+        // `TIDIDI_NO_ENUM=showfirst` puts the show-first diagram in the
         // enumeration's place, on its wall.
-        let show_first = std::env::var("TIDIDI_NO_ENUM").is_ok_and(|v| v == "showfirst");
-        return if show_first { pwmc_show_first(run, formula, case, allsat_wall_ms) } else { None };
+        if std::env::var("TIDIDI_NO_ENUM").is_ok_and(|v| v == "showfirst") {
+            let wall = Instant::now() + std::time::Duration::from_millis(allsat_wall_ms);
+            let wall = run.deadline.map_or(wall, |deadline| deadline.min(wall));
+            return show_first::pwmc_show_first(run, formula, show?, weights, wall);
+        }
+        return None;
     }
     let limits = EnumLimits { allsat_wall_ms, model_budget_override, skip_near_full: false, deadline: run.deadline };
     let work = &run.config.work;
@@ -181,159 +188,6 @@ fn pwmc_compile_evaluate(
 /// Fold `compiled` under `weights`: the diagram says whether `work` has a model
 /// (since a zero or cancelling weight makes a satisfiable formula weigh zero),
 /// and each forgotten variable divides the fold by 2.
-/// The projected function ∃hidden. F as a diagram over the show set, built by
-/// deciding the show variables in the counting vtree's leaf order with an
-/// incremental SAT call where no known model covers the decision: a node the
-/// solver refutes is ⊥, a full show assignment it extends is ⊤, and two nodes
-/// whose restricted formulas agree (the same depth and the same clauses over
-/// show variables satisfied) share one diagram. The count is the diagram's
-/// weighted fold, the hidden variables free (weight 1 each, ×2 divided out).
-/// `None` when the wall passes or the solver stops.
-fn pwmc_show_first(
-    run: &Run<'_>,
-    work: &CnfFormula,
-    case: PwmcCase<'_>,
-    wall_ms: u64,
-) -> Option<WeightedCount<BigRational>> {
-    use std::collections::HashMap;
-    use tididi::diagram::Tdd;
-    use vitri::sat::{CaDiCal, Status};
-
-    let PwmcCase { show, weights } = case;
-    let show = show?;
-    let started = Instant::now();
-    let wall = started + std::time::Duration::from_millis(wall_ms);
-    let wall = run.deadline.map_or(wall, |deadline| deadline.min(wall));
-    let CountVtree { built, .. } = counting_vtree(run, work, Some(show))?;
-    let vtree_ms = started.elapsed().as_millis();
-    let eng = run.eng;
-    let home = tididi::vtree::Home::new(std::sync::Arc::clone(&built.root));
-    // The show variables in vtree leaf order, as DIMACS numbers.
-    let order: Vec<i32> = built
-        .root
-        .leaf_bottomup()
-        .map(|(_, v)| v)
-        .filter(|&v| show.contains(crate::convert::formula_var(v)))
-        .map(|v| v.0 as i32)
-        .collect();
-    let n_show = order.len();
-    let position: HashMap<i32, usize> = order.iter().enumerate().map(|(i, &v)| (v, i)).collect();
-    // The clauses over a show variable, indexed; per show position and
-    // polarity, the indices of those its literal satisfies.
-    let mut sat_by: Vec<[Vec<usize>; 2]> = vec![[Vec::new(), Vec::new()]; n_show];
-    let mut mixed = 0usize;
-    for clause in work.clauses() {
-        let mut touched = false;
-        for lit in &clause.literals {
-            if let Some(&p) = position.get(&(lit.var.get() as i32)) {
-                sat_by[p][usize::from(lit.positive)].push(mixed);
-                touched = true;
-            }
-        }
-        mixed += usize::from(touched);
-    }
-    let mut solver = CaDiCal::new()?;
-    crate::formula::add_clauses_to_solver(&mut solver, work);
-    for &v in &order {
-        solver.freeze(v);
-    }
-
-    struct Walk<'a> {
-        eng: &'a tididi::Engine,
-        home: &'a tididi::vtree::Home,
-        order: &'a [i32],
-        sat_by: &'a [[Vec<usize>; 2]],
-        solver: CaDiCal,
-        memo: HashMap<(usize, Vec<u64>), Tdd>,
-        wall: Instant,
-        calls: u64,
-        nodes: u64,
-        hits: u64,
-    }
-    impl Walk<'_> {
-        /// The diagram of the projected function under the decisions
-        /// `alpha` (the first `alpha.len()` show variables); `model` holds
-        /// the solver's values for every show position when a model of the
-        /// formula under `alpha` is known.
-        fn go(&mut self, alpha: &mut Vec<i32>, satisfied: &mut Vec<u64>, model: Option<Vec<bool>>) -> Option<Tdd> {
-            let d = alpha.len();
-            let key = (d, satisfied.clone());
-            if let Some(g) = self.memo.get(&key) {
-                self.hits += 1;
-                return Some(g.clone());
-            }
-            self.nodes += 1;
-            if Instant::now() > self.wall {
-                return None;
-            }
-            let model = match model {
-                Some(model) => model,
-                None => {
-                    for &lit in alpha.iter() {
-                        self.solver.assume(lit);
-                    }
-                    self.calls += 1;
-                    match self.solver.solve() {
-                        Status::Unsatisfiable => {
-                            let g = self.eng.zero(self.home);
-                            self.memo.insert(key, g.clone());
-                            return Some(g);
-                        }
-                        Status::Unknown => return None,
-                        Status::Satisfiable => {}
-                    }
-                    let order = self.order;
-                    order.iter().map(|&v| self.solver.val(v) > 0).collect()
-                }
-            };
-            if d == self.order.len() {
-                let g = self.eng.one(self.home);
-                self.memo.insert(key, g.clone());
-                return Some(g);
-            }
-            let x = self.order[d];
-            let mut branches: [Option<Tdd>; 2] = [None, None];
-            for value in [model[d], !model[d]] {
-                let child_model = (value == model[d]).then(|| model.clone());
-                let newly: Vec<usize> = self.sat_by[d][usize::from(value)]
-                    .iter()
-                    .copied()
-                    .filter(|&c| satisfied[c / 64] & (1 << (c % 64)) == 0)
-                    .collect();
-                for &c in &newly {
-                    satisfied[c / 64] |= 1 << (c % 64);
-                }
-                alpha.push(if value { x } else { -x });
-                let g = self.go(alpha, satisfied, child_model);
-                alpha.pop();
-                for &c in &newly {
-                    satisfied[c / 64] &= !(1 << (c % 64));
-                }
-                branches[usize::from(value)] = Some(g?);
-            }
-            let [g0, g1] = branches;
-            let (g0, g1) = (g0?, g1?);
-            let pos = self.eng.literal(self.home, x).ok()?;
-            let neg = self.eng.literal(self.home, -x).ok()?;
-            let g = self.eng.or(self.eng.and(pos, g1).ok()?, self.eng.and(neg, g0).ok()?).ok()?;
-            self.memo.insert(key, g.clone());
-            Some(g)
-        }
-    }
-
-    let mut walk = Walk { eng, home: &home, order: &order, sat_by: &sat_by, solver, memo: HashMap::new(), wall, calls: 0, nodes: 0, hits: 0 };
-    let diagram = run_isolated("[pwmc] show-first", || walk.go(&mut Vec::new(), &mut vec![0; mixed.div_ceil(64)], None));
-    eprintln!(
-        "[pwmc] show-first: show {n_show}, mixed clauses {mixed}, nodes {}, SAT calls {}, shared {}, vtree {vtree_ms} ms, total {} ms, {}",
-        walk.nodes, walk.calls, walk.hits, started.elapsed().as_millis(),
-        if diagram.is_some() { "answered" } else { "stopped" },
-    );
-    let diagram = diagram?;
-    let forgotten = (work.num_vars() as usize).saturating_sub(n_show);
-    let compiled = crate::compile::Compiled { diagram, forgotten, peak_pairs: 0 };
-    evaluate_weighted_diagram(eng, &compiled, weights)
-}
-
 fn evaluate_weighted_diagram(
     eng: &tididi::Engine,
     compiled: &crate::compile::Compiled,
