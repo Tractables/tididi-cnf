@@ -98,7 +98,7 @@ fn pwmc_show_enum_fastpath(
     asker: PwmcEnumeration,
 ) -> Option<WeightedCount<BigRational>> {
     let PwmcCase { show, weights } = case;
-    if crate::enumeration::NO_ENUM {
+    if crate::enumeration::no_enum() {
         return None;
     }
     // Symmetric weights make PWMC a scaled projected count, which

@@ -207,10 +207,38 @@ fn compile_pass(
         }
     }
 
+    // Diagnostic trace (to16): per internal step, the subtree's leaves, show
+    // leaves, clauses conjoined, forgets, live hidden vars and diagram size.
+    let trace = std::env::var_os("TIDIDI_TRACE_PROJ").is_some() && job.output.forget().is_some();
+    let trace_start = std::time::Instant::now();
+    let mut under: Vec<Vec<VarId>> = Vec::new();
+    if trace {
+        under = vec![Vec::new(); vtree.num_nodes()];
+        for (t, v) in vtree.leaf_bottomup() { under[t.idx()].push(v); }
+        for &t in vtree.internal_bottomup_slice() {
+            let (l, r) = vtree.children(t);
+            let mut vs = under[l.idx()].clone();
+            vs.extend_from_slice(&under[r.idx()]);
+            under[t.idx()] = vs;
+        }
+        let forget = job.output.forget().unwrap();
+        let shows: Vec<String> = vtree.leaf_bottomup().filter(|(_, v)| !forget.contains(v)).map(|(t, v)| {
+            let mut d = 0; let mut a = vtree.node(t).parent();
+            while let Some(p) = a { d += 1; a = vtree.node(p).parent(); }
+            format!("{}@depth{}", v.0, d)
+        }).collect();
+        let (rl, rr) = vtree.children(vtree.root());
+        eprintln!("[trace] vars {} clauses {} forget {} show {:?} root children leaves {} / {}",
+            vtree.num_vars(), formula.clauses().len(), forget.len(), shows, under[rl.idx()].len(), under[rr.idx()].len());
+        let leaf_clauses: usize = vtree.leaf_bottomup().map(|(t, _)| clauses_at[t.idx()].len()).sum();
+        eprintln!("[trace] leaf steps done: clauses at leaves {leaf_clauses}, forgotten {}", state.forgotten.len());
+    }
+
     // Internal levels: conjoin child TDDs, then accumulate any clauses scoped
     // to this level.
     let topo: &[VtreeIdx] = vtree.internal_bottomup_slice();
-    for &t in topo {
+    for (pos, &t) in topo.iter().enumerate() {
+        let step_start = std::time::Instant::now();
         let step = match step_deadline(job) {
             deadline if deadline_passed(deadline) => Err(OperationError::Stopped),
             deadline => {
@@ -223,6 +251,20 @@ fn compile_pass(
         }
         if let Err(e) = marginalize_and_rotate(eng, t, &ctx, &mut state, vtree) {
             return Err(GiveUp::from_operation(eng, e));
+        }
+        if trace {
+            let forget = job.output.forget().unwrap();
+            let vs = &under[t.idx()];
+            let show = vs.iter().filter(|v| !forget.contains(v)).count();
+            let live = vs.iter().filter(|v| forget.contains(v) && !state.forgotten.contains(v)).count();
+            let size = state.tdds[t.idx()].as_ref().map_or(0, gate_size);
+            let (l, r) = vtree.children(t);
+            eprintln!(
+                "[trace] step {pos} node {} leaves {} ({}+{}) show {show} clauses {} forget_here {} live_hidden {live} size {size} step_ms {} total_ms {} mapped_mib {}",
+                t.idx(), vs.len(), under[l.idx()].len(), under[r.idx()].len(), clauses_at[t.idx()].len(),
+                marginalize_schedule.as_ref().map_or(0, |s| s.forget_at(t).len()),
+                step_start.elapsed().as_millis(), trace_start.elapsed().as_millis(), crate::mem::mapped_bytes() >> 20,
+            );
         }
     }
 

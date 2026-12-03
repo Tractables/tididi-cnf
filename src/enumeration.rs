@@ -702,7 +702,11 @@ pub(crate) const MAX_ENUM_SHOW: usize = 1024;
 
 /// Census arm: every count by model enumeration is skipped (mc
 /// enumerate-first and support enumeration, pmc and pwmc show enumeration).
-pub(crate) const NO_ENUM: bool = true;
+/// Read from `TIDIDI_NO_ENUM` (set: skip), so one build serves both arms.
+pub(crate) fn no_enum() -> bool {
+    static NO_ENUM: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("TIDIDI_NO_ENUM").is_some());
+    *NO_ENUM
+}
 
 /// The bounds on [`show_enum_fastpath`]'s AllSAT run.
 #[derive(Clone, Copy)]
