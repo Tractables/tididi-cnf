@@ -32,6 +32,20 @@ fn lit_index(l: i32) -> usize {
     2 * l.unsigned_abs() as usize + usize::from(l < 0)
 }
 
+/// A 128-bit digest of a component's clauses and unassigned variables, which
+/// together fix its residual formula.
+fn residual_key(comp: &Comp) -> u128 {
+    use std::hash::{Hash, Hasher};
+    let digest = |salt: u64| {
+        let mut h = std::hash::DefaultHasher::new();
+        salt.hash(&mut h);
+        comp.clauses.hash(&mut h);
+        comp.vars.hash(&mut h);
+        h.finish()
+    };
+    (u128::from(digest(0x9e37_79b9_7f4a_7c15)) << 64) | u128::from(digest(0xc2b2_ae3d_27d4_eb4f))
+}
+
 /// One component of the residual formula: its clauses (indices, ascending),
 /// its unassigned variables (ascending), and whether it has a show variable.
 struct Comp {
@@ -47,7 +61,6 @@ struct Stats {
     calls: u64,
     refuted: u64,
     tops: u64,
-    hidden_decisions: u64,
     cube_sum: u64,
     max_components: usize,
 }
@@ -56,9 +69,6 @@ struct Walk<'a> {
     eng: &'a tididi::Engine,
     home: &'a Home,
     wall: Instant,
-    /// Diagnostic (`TIDIDI_SF_MODE=mixed`): decide hidden variables too, the
-    /// two branches disjoined.
-    mixed: bool,
     is_show: Vec<bool>,
     clauses: Vec<Vec<i32>>,
     occ: Vec<Vec<u32>>,
@@ -74,7 +84,8 @@ struct Walk<'a> {
     hidden: Vec<bool>,
     cube: Vec<i8>,
     has_cube: bool,
-    memo: HashMap<Vec<u32>, Tdd>,
+    /// Diagrams by [`residual_key`].
+    memo: HashMap<u128, Tdd>,
     /// Union-find scratch with an epoch stamp per variable.
     parent: Vec<u32>,
     stamp: Vec<u32>,
@@ -287,26 +298,10 @@ impl Walk<'_> {
         score.into_iter().max_by_key(|&(v, s)| (s, std::cmp::Reverse(v))).map(|(v, _)| v as i32)
     }
 
-    /// The variable of `comp` in the most of its clauses, when it is hidden.
-    fn busiest_hidden(&self, comp: &Comp) -> Option<i32> {
-        let mut score: HashMap<u32, u64> = HashMap::new();
-        for &c in &comp.clauses {
-            for &l in &self.clauses[c as usize] {
-                if self.value(l) == 0 {
-                    *score.entry(l.unsigned_abs()).or_default() += 1;
-                }
-            }
-        }
-        let (v, _) = score.into_iter().max_by_key(|&(v, s)| (s, self.is_show[v as usize], std::cmp::Reverse(v)))?;
-        (!self.is_show[v as usize]).then_some(v as i32)
-    }
-
     /// The diagram of the projected function of `comp` under the trail. On
     /// entry the trail has a model and the cube at hand agrees with it.
     fn comp(&mut self, comp: &Comp) -> Option<Tdd> {
-        let mut key = comp.clauses.clone();
-        key.push(u32::MAX);
-        key.extend_from_slice(&comp.vars);
+        let key = residual_key(comp);
         if let Some(g) = self.memo.get(&key) {
             self.stats.hits += 1;
             return Some(g.clone());
@@ -315,34 +310,10 @@ impl Walk<'_> {
             return None;
         }
         self.stats.nodes += 1;
-        let picked = self.pick(comp);
-        let hidden_pick = if self.mixed && picked.is_some() { self.busiest_hidden(comp) } else { None };
-        let g = match picked {
+        let g = match self.pick(comp) {
             None => {
                 self.stats.tops += 1;
                 self.eng.one(self.home)
-            }
-            Some(_) if hidden_pick.is_some() => {
-                let y = hidden_pick.expect("checked");
-                // ∃y: the two branches' projected functions, disjoined; the
-                // witness's value first, and a ⊤ branch ends it.
-                self.stats.hidden_decisions += 1;
-                let first = self.hidden[y as usize];
-                let mut g = self.eng.zero(self.home);
-                for value in [first, !first] {
-                    let lit = if value { y } else { -y };
-                    let mark = self.trail.len();
-                    self.decisions.push(lit);
-                    self.assign(lit);
-                    let b = self.branch(comp, mark);
-                    self.undo(mark);
-                    self.decisions.pop();
-                    g = self.eng.or(g, b?).ok()?;
-                    if g.is_one() {
-                        break;
-                    }
-                }
-                g
             }
             Some(x) => {
                 let first = self.cube[x as usize] > 0;
@@ -438,6 +409,12 @@ pub(super) fn pwmc_show_first(
     }
     let vtree = Vtree::balanced_over(&order.iter().map(|&v| VarId(v)).collect::<Vec<_>>()).ok()?;
     let home = Home::new(eng.bind_vtree(vtree));
+    // Diagnostic (`TIDIDI_SF_PHASE=saved`): no forced phase on the rails, the
+    // solver's initial phase false and its saved phases after.
+    let forced_phase = std::env::var("TIDIDI_SF_PHASE").map_or(true, |v| v != "saved");
+    if !forced_phase {
+        solver.set_option(c"phase", 0);
+    }
     let mut neg = vec![0i32; n + 1];
     let mut next = n as i32;
     for (v, &s) in is_show.iter().enumerate() {
@@ -448,8 +425,10 @@ pub(super) fn pwmc_show_first(
             solver.add(-(v as i32));
             solver.add(-next);
             solver.add(0);
-            solver.phase(-(v as i32));
-            solver.phase(-next);
+            if forced_phase {
+                solver.phase(-(v as i32));
+                solver.phase(-next);
+            }
         }
     }
     let mut clauses: Vec<Vec<i32>> = Vec::with_capacity(work.clauses().len());
@@ -469,7 +448,6 @@ pub(super) fn pwmc_show_first(
         eng,
         home: &home,
         wall,
-        mixed: std::env::var("TIDIDI_SF_MODE").is_ok_and(|v| v == "mixed"),
         is_show,
         clauses,
         occ,
@@ -509,11 +487,11 @@ pub(super) fn pwmc_show_first(
     };
     eprintln!(
         "[pwmc] show-first: show {}, vars {n}, clauses {}, feasible {feasible}, SAT calls {}, refuted {}, \
-         mean cube {:.1}, walk nodes {}, hidden decisions {}, shared {}, tops {}, max components {}, \
+         mean cube {:.1}, walk nodes {}, shared {}, tops {}, max components {}, \
          diagram nodes {nodes}, total {} ms, {}",
         order.len(), walk.clauses.len(), s.calls, s.refuted,
         s.cube_sum as f64 / (s.calls - s.refuted).max(1) as f64,
-        s.nodes, s.hidden_decisions, s.hits, s.tops, s.max_components, started.elapsed().as_millis(),
+        s.nodes, s.hits, s.tops, s.max_components, started.elapsed().as_millis(),
         if diagram.is_some() { "answered" } else { "stopped" },
     );
     let compiled = crate::compile::Compiled { diagram: diagram?, forgotten: 0, peak_pairs: 0 };
