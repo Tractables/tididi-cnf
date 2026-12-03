@@ -205,6 +205,7 @@ fn pwmc_show_first(
     let wall = started + std::time::Duration::from_millis(wall_ms);
     let wall = run.deadline.map_or(wall, |deadline| deadline.min(wall));
     let CountVtree { built, .. } = counting_vtree(run, work, Some(show))?;
+    let vtree_ms = started.elapsed().as_millis();
     let eng = run.eng;
     let home = tididi::vtree::Home::new(std::sync::Arc::clone(&built.root));
     // The show variables in vtree leaf order, as DIMACS numbers.
@@ -323,7 +324,7 @@ fn pwmc_show_first(
     let mut walk = Walk { eng, home: &home, order: &order, sat_by: &sat_by, solver, memo: HashMap::new(), wall, calls: 0, nodes: 0, hits: 0 };
     let diagram = run_isolated("[pwmc] show-first", || walk.go(&mut Vec::new(), &mut vec![0; mixed.div_ceil(64)], None));
     eprintln!(
-        "[pwmc] show-first: show {n_show}, mixed clauses {mixed}, nodes {}, SAT calls {}, shared {}, {} ms, {}",
+        "[pwmc] show-first: show {n_show}, mixed clauses {mixed}, nodes {}, SAT calls {}, shared {}, vtree {vtree_ms} ms, total {} ms, {}",
         walk.nodes, walk.calls, walk.hits, started.elapsed().as_millis(),
         if diagram.is_some() { "answered" } else { "stopped" },
     );
