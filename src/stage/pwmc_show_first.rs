@@ -398,6 +398,34 @@ pub(super) fn pwmc_show_first(
             order.push(v);
         }
     }
+    // Keep each connected part of the formula's variables together in the
+    // order, so the conjunction of independent parts stays their sum.
+    let mut part: Vec<u32> = (0..=n as u32).collect();
+    let root = |part: &mut Vec<u32>, mut v: u32| {
+        while part[v as usize] != v {
+            part[v as usize] = part[part[v as usize] as usize];
+            v = part[v as usize];
+        }
+        v
+    };
+    for clause in work.clauses() {
+        let mut lits = clause.literals.iter().map(|l| l.var.get());
+        if let Some(first) = lits.next() {
+            for v in lits {
+                let (a, b) = (root(&mut part, first), root(&mut part, v));
+                part[a as usize] = b;
+            }
+        }
+    }
+    let mut rank: HashMap<u32, usize> = HashMap::new();
+    let mut part_of = Vec::with_capacity(order.len());
+    for (i, &v) in order.iter().enumerate() {
+        let r = root(&mut part, v);
+        part_of.push(*rank.entry(r).or_insert(i));
+    }
+    let mut ranked: Vec<(usize, u32)> = part_of.into_iter().zip(order.iter().copied()).collect();
+    ranked.sort_by_key(|&(r, _)| r);
+    let order: Vec<u32> = ranked.into_iter().map(|(_, v)| v).collect();
     let mut solver = CaDiCal::new()?;
     if order.is_empty() {
         crate::formula::add_clauses_to_solver(&mut solver, work);
