@@ -437,12 +437,6 @@ pub(super) fn pwmc_show_first(
     }
     let vtree = Vtree::balanced_over(&order.iter().map(|&v| VarId(v)).collect::<Vec<_>>()).ok()?;
     let home = Home::new(eng.bind_vtree(vtree));
-    // Diagnostic (`TIDIDI_SF_PHASE=saved`): no forced phase on the rails, the
-    // solver's initial phase false and its saved phases after.
-    let forced_phase = std::env::var("TIDIDI_SF_PHASE").map_or(true, |v| v != "saved");
-    if !forced_phase {
-        solver.set_option(c"phase", 0);
-    }
     let mut neg = vec![0i32; n + 1];
     let mut next = n as i32;
     for (v, &s) in is_show.iter().enumerate() {
@@ -453,10 +447,8 @@ pub(super) fn pwmc_show_first(
             solver.add(-(v as i32));
             solver.add(-next);
             solver.add(0);
-            if forced_phase {
-                solver.phase(-(v as i32));
-                solver.phase(-next);
-            }
+            solver.phase(-(v as i32));
+            solver.phase(-next);
         }
     }
     let mut clauses: Vec<Vec<i32>> = Vec::with_capacity(work.clauses().len());
