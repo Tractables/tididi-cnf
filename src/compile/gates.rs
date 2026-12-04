@@ -82,7 +82,7 @@ pub(crate) struct Substituted {
 /// A diagram, or a constant without one.
 enum Value {
     Const(bool),
-    Diagram(Tdd),
+    Diagram(Box<Tdd>),
 }
 
 /// The fold of `parts` by `op` in a balanced tree, minimized after each
@@ -126,14 +126,14 @@ fn combine(
         match v {
             Value::Const(b) if *b == absorbing => return Ok(Value::Const(absorbing)),
             Value::Const(_) => {}
-            Value::Diagram(d) => parts.push(d.clone()),
+            Value::Diagram(d) => parts.push(Tdd::clone(d)),
         }
     }
     if !unmarked.is_empty() {
         parts.push(if conjunction { eng.cube(vtree, unmarked)? } else { eng.clause(vtree, unmarked)? });
     }
     let folded = if conjunction { fold(eng, parts, |a, b| eng.and(a, b))? } else { fold(eng, parts, |a, b| eng.or(a, b))? };
-    Ok(folded.map_or(Value::Const(conjunction), Value::Diagram))
+    Ok(folded.map_or(Value::Const(conjunction), |d| Value::Diagram(Box::new(d))))
 }
 
 /// The function of the gate literal `l` on `vtree`, memoized in `memo` by
@@ -174,7 +174,7 @@ pub(crate) fn constraint_diagram(eng: &Engine, vtree: &Home, c: &Constraint) -> 
     }
     let values = c.gates.iter().map(|g| &memo[g]).collect();
     Ok(match combine(eng, vtree, false, c.plain.clone(), values)? {
-        Value::Diagram(d) => d,
+        Value::Diagram(d) => *d,
         Value::Const(true) => eng.one(vtree),
         Value::Const(false) => eng.zero(vtree),
     })
