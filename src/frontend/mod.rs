@@ -18,7 +18,6 @@ pub(crate) mod request;
 use vitri::bundle::PreprocessBundle;
 use vitri::cnf::CnfFormula;
 
-use crate::budget::VtreeTime;
 use crate::config::Config;
 use crate::problem::Weighted;
 use crate::vtree::{VtreeBuild, VtreeOptions, resolve_vitri_selection_ctx, vtree_build_from_vitri};
@@ -125,7 +124,7 @@ pub(crate) fn wmc_frontend(
         parent.vtree_time.count(|| vitri::bundle::run(formula, &meta, &config, &selection))?;
     let PreprocessBundle { reduced, record, stages, telemetry, .. } = preprocessed;
     let outcome = outcome::<Weighted>(reduced, &record)?;
-    let vtree = match charged(vtree, &parent.vtree_time) {
+    let vtree = match charged(vtree, parent) {
         vitri::bundle::RunVtree::Built(built) => Some(WmcVtree(built)),
         vitri::bundle::RunVtree::FullyResolved | vitri::bundle::RunVtree::Refuted => None,
     };
@@ -175,21 +174,21 @@ pub(crate) fn compile_frontend(
         reduced,
         expansion,
         telemetry,
-        vtree: frontend_vtree(vtree, &parent.vtree_time),
+        vtree: frontend_vtree(vtree, parent),
     })
 }
 
 /// Convert one plain-MC frontend run, the first or a later attempt from a live
 /// session, into the compiler's types, converting the vtree once and adding
 /// its construction to the run's `vtree_time`.
-pub(crate) fn mc_frontend_attempt(run: vitri::bundle::VitriRun, vtree_time: &VtreeTime) -> McFrontendAttempt {
-    McFrontendAttempt { preprocessed: run.preprocessed, vtree: frontend_vtree(run.vtree, vtree_time) }
+pub(crate) fn mc_frontend_attempt(run: vitri::bundle::VitriRun, parent: &Config) -> McFrontendAttempt {
+    McFrontendAttempt { preprocessed: run.preprocessed, vtree: frontend_vtree(run.vtree, parent) }
 }
 
 /// A frontend's vtree in the compiler's type, its construction time charged
 /// ([`charged`]).
-fn frontend_vtree(vtree: vitri::bundle::RunVtree, vtree_time: &VtreeTime) -> FrontendVtree {
-    match charged(vtree, vtree_time) {
+fn frontend_vtree(vtree: vitri::bundle::RunVtree, parent: &Config) -> FrontendVtree {
+    match charged(vtree, parent) {
         vitri::bundle::RunVtree::Built(built) => FrontendVtree::Built(vtree_build_from_vitri(built)),
         vitri::bundle::RunVtree::FullyResolved => FrontendVtree::FullyResolved,
         vitri::bundle::RunVtree::Refuted => FrontendVtree::Refuted,
@@ -198,10 +197,12 @@ fn frontend_vtree(vtree: vitri::bundle::RunVtree, vtree_time: &VtreeTime) -> Fro
 
 /// Every frontend's vtree crosses here, and the construction time vitri
 /// reports for it is added to the run's `vtree_time` here: the frontend's one
-/// call also preprocesses, so timing the call would count that too.
-fn charged(vtree: vitri::bundle::RunVtree, vtree_time: &VtreeTime) -> vitri::bundle::RunVtree {
+/// call also preprocesses, so timing the call would count that too. A
+/// portfolio winner it carries goes into the run's `portfolio_history`.
+fn charged(vtree: vitri::bundle::RunVtree, parent: &Config) -> vitri::bundle::RunVtree {
     if let vitri::bundle::RunVtree::Built(built) = &vtree {
-        vtree_time.add(std::time::Duration::from_millis(built.construction_ms));
+        parent.vtree_time.add(std::time::Duration::from_millis(built.construction_ms));
+        parent.portfolio_history.record(built);
     }
     vtree
 }
@@ -246,7 +247,7 @@ pub(crate) fn with_mc_frontend_adjusted<R>(
     if let (TreeFor::MainCompile, vitri::bundle::RunVtree::Built(built)) = (tree, &mut run.vtree) {
         add_implied_clauses(built, &run.preprocessed.reduced, parent, &config);
     }
-    let attempt = mc_frontend_attempt(run, &parent.vtree_time);
+    let attempt = mc_frontend_attempt(run, parent);
     Ok(continuation(attempt, &session))
 }
 

@@ -433,7 +433,7 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
             return None;
         }
     };
-    let McFrontendAttempt { preprocessed, vtree } = mc_frontend_attempt(retried, &run.config.vtree_time);
+    let McFrontendAttempt { preprocessed, vtree } = mc_frontend_attempt(retried, run.config);
     let reduced = preprocessed.reduced;
     let arjun_pow2 = preprocessed.count_lift.arjun_pow2;
     eprintln!(

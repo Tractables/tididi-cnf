@@ -114,7 +114,7 @@ pub(crate) fn connected_eight_var_formula() -> CnfFormula {
 pub(crate) fn minimal_config() -> Config {
     Config {
         vtree: None,
-        portfolio_history: vitri::decompose::PortfolioBuildHistory::default(),
+        portfolio_history: crate::vtree::PortfolioHistory::default(),
         vtree_time: crate::budget::VtreeTime::default(),
         source_structure_profile: None,
         preprocess_level: PreprocessLevel::None,

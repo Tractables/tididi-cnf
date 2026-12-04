@@ -27,6 +27,7 @@ use vitri::cnf::CnfFormula;
 use tididi::vtree::{VarId, Vtree};
 
 use crate::config::Config;
+use crate::output::ChosenTree;
 use crate::convert::{diagram_var, vtree_from_vitri};
 use crate::Error;
 
@@ -40,10 +41,10 @@ use crate::Error;
 pub struct VtreeOptions {
     pub(crate) peak_active: bool,
     pub(crate) deadline: Option<std::time::Instant>,
-    /// The portfolio's record of earlier builds. Cloned options share it, so
-    /// the builds of one run's cascade see one another; a fresh constructor
-    /// starts an independent history.
-    pub(crate) portfolio_history: vitri::decompose::PortfolioBuildHistory,
+    /// The run's record of what its portfolio builds chose. Cloned options
+    /// share it, so the builds of one run's cascade see one another; a fresh
+    /// constructor starts an independent history.
+    pub(crate) portfolio_history: PortfolioHistory,
     pub(crate) source_structure_profile: Option<vitri::score::StructureProfile>,
     /// The budget, in milliseconds, of vitri's implied-clause pass over the
     /// finished trees ([`VtreeBuild::implied`], [`Component::implied`]);
@@ -69,7 +70,7 @@ impl Default for VtreeOptions {
         Self {
             peak_active: false,
             deadline: None,
-            portfolio_history: vitri::decompose::PortfolioBuildHistory::default(),
+            portfolio_history: PortfolioHistory::default(),
             source_structure_profile: None,
             implicates_ms: None,
             time_limit_ms: None,
@@ -235,6 +236,43 @@ pub(crate) fn validate_vtree_spec(spec: &str) -> Result<(), Error> {
     vitri::spec::validate_vtree_spec(spec).map_err(|error| Error::VtreeSpec(error.to_string()))
 }
 
+/// What `vitri::spec::SelectionRecord::winning_spec` says of a tree vitri
+/// learned from sampled models.
+const MODEL_ORDER: &str = "model-order";
+
+/// What the run's portfolio builds chose: the winner of the last build that
+/// selected one, with the wall vitri spent on its learned tree. Clones share
+/// it, so every vtree request of one run records into one history.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PortfolioHistory(std::rc::Rc<std::cell::RefCell<Option<ChosenTree>>>);
+
+impl PortfolioHistory {
+    /// Take `built`'s winner when a portfolio selected one: the last
+    /// component's tree selected on its scores, or `model-order` when a
+    /// learned tree replaced one, with the learned tree's time
+    /// (`VtreeBuild::learned_ms`), taken or not.
+    pub(crate) fn record(&self, built: &vitri::component::VtreeBuild) {
+        let mut last = self.0.borrow_mut();
+        if let Some(spec) =
+            built.selections.iter().rev().find(|s| s.scores.is_some()).and_then(|s| s.winning_spec.clone())
+        {
+            *last = Some(ChosenTree { spec, learned_ms: None });
+        }
+        if let Some(ms) = built.learned_ms {
+            if built.selections.iter().any(|s| s.winning_spec.as_deref() == Some(MODEL_ORDER)) {
+                *last = Some(ChosenTree { spec: MODEL_ORDER.to_owned(), learned_ms: Some(ms) });
+            } else if let Some(tree) = last.as_mut() {
+                tree.learned_ms = Some(ms);
+            }
+        }
+    }
+
+    /// The winner of the last portfolio build; `None` when no portfolio ran.
+    pub(crate) fn last_winner(&self) -> Option<ChosenTree> {
+        self.0.borrow().clone()
+    }
+}
+
 /// The construction family a vtree spec names, its text before any
 /// parameters: `hypergraph-bisect` for `hypergraph-bisect:imbalance=0.40`. A
 /// parameter that names another construction
@@ -273,12 +311,10 @@ fn vitri_vtree_build_config(
 
 /// Translate the caller's [`VtreeOptions`] into vitri's selection context.
 fn vitri_selection_ctx(ctx: &VtreeOptions) -> vitri::decompose::SelectionCtx {
-    let mut selection = match ctx.peak_active {
+    match ctx.peak_active {
         true => vitri::decompose::SelectionCtx::peak(),
         false => vitri::decompose::SelectionCtx::plain(),
-    };
-    selection.portfolio.build_history = ctx.portfolio_history.clone();
-    selection
+    }
 }
 
 /// The selection context for `ctx` with the `VITRI_*` selection settings
@@ -305,6 +341,8 @@ pub(crate) fn vtree_build_from_vitri(built: vitri::component::VtreeBuild) -> Vtr
         // A frontend adds it to the run's vtree time; a stage times its own
         // builds (`budget::VtreeTime`).
         construction_ms: _,
+        // Read by `PortfolioHistory::record`.
+        learned_ms: _,
         implied_clauses,
     } = built;
 
@@ -349,7 +387,10 @@ fn build(
     // vtree and the compile behind it decides against the wall.
     let config = vitri_vtree_build_config(options, spec, components);
     vitri::component::build_vtree(formula, &config, &selection)
-        .map(vtree_build_from_vitri)
+        .map(|built| {
+            options.portfolio_history.record(&built);
+            vtree_build_from_vitri(built)
+        })
         .map_err(|error| Error::VtreeSpec(format!("vtree construction for {spec:?} failed: {error}")))
 }
 

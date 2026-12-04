@@ -181,7 +181,7 @@ fn only_the_main_compiles_frontend_tree_gets_implied_clauses() {
             ..vitri::bundle::FrontendRetryConfig::default()
         };
         let retried = session.retry(budget, &retry).expect("the retry runs").expect("Arjun keeps a reduction");
-        (implied_count(&attempt.vtree), implied_count(&mc_frontend_attempt(retried, &parent.vtree_time).vtree))
+        (implied_count(&attempt.vtree), implied_count(&mc_frontend_attempt(retried, &parent).vtree))
     })
     .expect("the frontend runs");
     assert!(main > 0, "the main compile's tree has no implied clauses");

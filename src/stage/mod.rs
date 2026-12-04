@@ -119,7 +119,7 @@ impl Run<'_> {
     /// [`Run::started_on`] with the learned tree's time in that build.
     /// Returns the winner's spec.
     pub(crate) fn announce_tree(&self, line: &str, joiner: &str) -> Option<String> {
-        let tree = crate::output::ChosenTree::last_winner(&self.config.portfolio_history);
+        let tree = self.config.portfolio_history.last_winner();
         match &tree {
             Some(tree) => eprintln!("{line}{joiner}{}", tree.spec),
             None => eprintln!("{line}"),
