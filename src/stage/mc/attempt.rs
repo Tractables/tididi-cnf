@@ -49,8 +49,10 @@ pub(super) fn count_attempt(run: &Run<'_>, attempt: CompileAttempt, deadline: Op
     let (components, vtrees): (Vec<_>, Vec<_>) = components.into_iter().map(|cv| (cv.component, cv.vtree)).unzip();
     // The compile asks for one vtree per component, in order.
     let mut vtrees = vtrees.into_iter();
+    // A plain model count substitutes the gates that read only inputs.
+    let compile = crate::compile::CompileRun { gates: true, ..run.compile };
     let (count, peak) = compiled(run, "[mc] compile", || {
-        model_count_streaming(run.eng, &formula, &components, |_sub| vtrees.next(), None, deadline, run.compile)
+        model_count_streaming(run.eng, &formula, &components, |_sub| vtrees.next(), None, deadline, compile)
     })?;
     Ok((count << lift_pow2, peak))
 }

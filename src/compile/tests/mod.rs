@@ -232,7 +232,7 @@ fn the_compile_returns_its_peak_beside_the_diagram() {
 
     // The streaming count compiles the component on a home of its vtree.
     let home = Home::new(eng.bind_vtree(Arc::unwrap_or_clone(Arc::clone(&vtree))));
-    let job = CompileJob { deadline: None, output: PassOutput::Count, run: CompileRun::default() };
+    let job = CompileJob { deadline: None, output: PassOutput::Count, run: CompileRun::default(), constraints: None };
     let on_home = compile_component(eng, &formula, &home, job).unwrap();
     let (_, streamed_peak) =
         model_count_streaming(eng, &formula, &components, |_| Some(Arc::clone(&vtree)), None, None, CompileRun::default()).unwrap();
@@ -346,7 +346,7 @@ fn a_forgotten_variable_is_a_free_home_variable() {
     let forget: HashSet<VarId> = [VarId(2)].into();
     for output in [PassOutput::ProjectedFunction(&forget), PassOutput::ProjectedCount(&forget)] {
         let home = Home::new(eng.bind_vtree(Vtree::balanced(3)));
-        let job = CompileJob { deadline: None, output, run: CompileRun::default() };
+        let job = CompileJob { deadline: None, output, run: CompileRun::default(), constraints: None };
         let compiled = compile_component(eng, &formula, &home, job).unwrap();
         assert_eq!(compiled.forgotten, 1);
         assert!(compiled.diagram.vtree().leaf_of(VarId(2)).is_none());

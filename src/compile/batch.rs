@@ -17,6 +17,7 @@ use tididi::vtree::{Home, VarId};
 
 use crate::budget::deadline_passed;
 use super::gate_size;
+use super::gates::constraint_diagram;
 use super::marginalize::Summing;
 use super::minimize::{MinimizeGate, minimize_contract_only};
 use super::reach::ReachScratch;
@@ -127,7 +128,7 @@ pub(crate) fn batch_accumulate(
         if deadline_passed(ctx.job.deadline) { return Err(OperationError::Stopped); }
         let start_clause = i;
         let stop = BatchStop::for_fold(vtree, clauses, floor, limit, acc.as_ref(), streaming.as_ref());
-        let (batch, next) = stop.build_one_batch(eng, ctx.clauses, start_clause)?;
+        let (batch, next) = stop.build_one_batch(eng, ctx, start_clause)?;
         i = next;
         // Absorption decides whether the next batch may extend, so it is only
         // measured when enough clauses remain for the next batch to pass the
@@ -391,9 +392,10 @@ impl<'a> BatchStop<'a> {
     fn build_one_batch<'c>(
         &self,
         eng: &Engine,
-        diagram_clauses: &'c DiagramClauses,
+        ctx: &'c StepContext<'_>,
         start: usize,
     ) -> Result<(BuiltBatch<'c>, usize), OperationError> {
+        let diagram_clauses: &'c DiagramClauses = ctx.clauses;
         let vtree = self.vtree;
         let clauses = self.clauses;
         // Does the batch reach `clauses[i]`, given it already holds `batch_count`
@@ -402,12 +404,14 @@ impl<'a> BatchStop<'a> {
         // round by the fold below, never restated.
         let extends_past = |i: usize, batch_count: usize| i < clauses.len() && batch_count < self.limit;
 
-        if self.acc.is_some() && !extends_past(start + 1, 1) {
+        if self.acc.is_some() && !extends_past(start + 1, 1) && ctx.constraint(clauses[start]).is_none() {
             return Ok((BuiltBatch::SingleClause(diagram_clauses.get(clauses[start])), start + 1));
         }
 
-        let first = diagram_clauses.get(clauses[start]);
-        let mut local = eng.clause(vtree, first.iter().copied())?;
+        let mut local = match ctx.constraint(clauses[start]) {
+            Some(c) => constraint_diagram(eng, vtree, c)?,
+            None => eng.clause(vtree, diagram_clauses.get(clauses[start]).iter().copied())?,
+        };
         let may_extend = self.limit > self.floor;
         let mut reach = ReachScratch::default();
         let mut built = 0usize;
@@ -416,7 +420,10 @@ impl<'a> BatchStop<'a> {
         let mut i = start + 1;
         let mut batch_count = 1;
         while extends_past(i, batch_count) {
-            local = eng.and_clause(local, diagram_clauses.get(clauses[i]))?;
+            local = match ctx.constraint(clauses[i]) {
+                Some(c) => eng.and(local, constraint_diagram(eng, vtree, c)?)?,
+                None => eng.and_clause(local, diagram_clauses.get(clauses[i]))?,
+            };
             minimize_contract_only(eng, &mut local)?;
             holds_completion |= self.completes(i);
             i += 1;

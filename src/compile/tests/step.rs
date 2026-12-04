@@ -13,7 +13,7 @@ fn run_pass(
 ) -> Option<Tdd> {
     let formula = dimacs(num_vars, clauses);
     let vtree = Home::new(eng.bind_vtree(tididi::vtree::Vtree::balanced(num_vars)));
-    let job = CompileJob { deadline, output: PassOutput::Function, run: Default::default() };
+    let job = CompileJob { deadline, output: PassOutput::Function, run: Default::default(), constraints: None };
     compile_component(eng, &formula, &vtree, job).ok().map(|compiled| compiled.diagram)
 }
 

@@ -77,7 +77,7 @@ impl Fixture {
     }
 
     fn job<'a>(&'a self, output: PassOutput<'a>) -> CompileJob<'a> {
-        CompileJob { deadline: None, output, run: Default::default() }
+        CompileJob { deadline: None, output, run: Default::default(), constraints: None }
     }
 
     fn schedule(&self) -> VarSchedule {
@@ -85,7 +85,7 @@ impl Fixture {
     }
 
     fn ctx<'a>(&'a self, job: CompileJob<'a>, schedule: Option<&'a VarSchedule>) -> StepContext<'a> {
-        StepContext { job, clauses: &self.clauses, clauses_at: &self.clauses_at, marginalize_schedule: schedule }
+        StepContext { job, clauses: &self.clauses, clauses_at: &self.clauses_at, marginalize_schedule: schedule, constraints: None }
     }
 
     /// Whether `node` lies in the subtree under `root`.

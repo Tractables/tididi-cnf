@@ -33,6 +33,9 @@ pub(crate) struct CompileJob<'a> {
     pub(crate) output: PassOutput<'a>,
     /// What the run sets for the compile.
     pub(crate) run: super::CompileRun<'a>,
+    /// The formula's constraints ([`super::gates`]), by clause index, when its
+    /// gates were substituted.
+    pub(crate) constraints: Option<&'a super::gates::Constraints>,
 }
 
 /// [`super::Output`] as one pass reads it: the forgotten variables as a set

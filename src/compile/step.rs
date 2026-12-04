@@ -43,6 +43,16 @@ pub(crate) struct StepContext<'a> {
     /// What each step may marginalize. `None` for an output that follows no
     /// schedule.
     pub(crate) marginalize_schedule: Option<&'a VarSchedule>,
+    /// The clauses that are constraints ([`super::gates`]), by index into
+    /// `clauses`.
+    pub(crate) constraints: Option<&'a super::gates::Constraints>,
+}
+
+impl StepContext<'_> {
+    /// Clause `i`'s constraint, when it is one.
+    pub(crate) fn constraint(&self, i: usize) -> Option<&super::gates::Constraint> {
+        self.constraints.and_then(|c| c.get(&i))
+    }
 }
 
 /// What one bottom-up pass changes as it goes.
@@ -178,6 +188,7 @@ fn compile_pass(
         clauses: &clauses,
         clauses_at: &clauses_at,
         marginalize_schedule: marginalize_schedule.as_ref(),
+        constraints: job.constraints,
     };
 
     // Leaf levels: accumulate clauses local to each leaf (never has children).

@@ -23,6 +23,7 @@
 mod batch;
 mod cofactor;
 mod component;
+mod gates;
 mod marginalize;
 mod minimize;
 mod reach;
@@ -91,6 +92,9 @@ pub(crate) struct CompileRun<'a> {
     /// ([`crate::mem::footprint_near_limit`]), so that a retry gets the time
     /// after it; `None` runs to the deadline.
     pub(crate) retry_cut: Option<std::time::Instant>,
+    /// Substitute each component's gates that read only inputs before its
+    /// compile ([`gates`]); a plain model count's.
+    pub(crate) gates: bool,
 }
 
 /// Why a compile has no diagram to return.
@@ -482,7 +486,7 @@ pub(crate) fn compile_with(
             PassOutput::ProjectedFunction(&forget)
         }
     };
-    let job = CompileJob { deadline, output, run };
+    let job = CompileJob { deadline, output, run, constraints: None };
     eng.limits().poll_host_work(0).map_err(|error| GiveUp::from_operation(eng, error))?;
 
     // The empty clause is the constant false, which the whole-formula pass
@@ -627,12 +631,28 @@ where
         let sub_formula = scratch.sub();
         let sub_vtree = build_sub_vtree(sub_formula).ok_or(GiveUp::Stopped)?;
         reported(component::check_vtree(sub_formula.num_vars(), &sub_vtree))?;
+        let substituted = if run.gates && forget.is_none() { gates::substitute(sub_formula, &sub_vtree) } else { None };
+        if let Some(s) = &substituted {
+            eprintln!(
+                "[mc] gates: {} gates that read only inputs substituted, {} constraints; {} of {} variables, {} of {} clauses left",
+                s.gates,
+                s.constraints.len(),
+                s.formula.num_vars(),
+                sub_formula.num_vars(),
+                s.formula.clauses().len(),
+                sub_formula.clauses().len()
+            );
+        }
+        let (sub_formula, sub_vtree) = match &substituted {
+            Some(s) => (&s.formula, s.vtree.clone()),
+            None => (sub_formula, Arc::unwrap_or_clone(sub_vtree)),
+        };
         // The projected variables, in this component's local numbering.
         let comp_forget =
             forget.as_ref().map(|forget| component::local_vars_in(&comp.local_to_global, forget));
         let output = comp_forget.as_ref().map_or(PassOutput::Count, PassOutput::ProjectedCount);
-        let home = reported(component::home_for(eng, Arc::unwrap_or_clone(sub_vtree), None, output.marginalizes()))?;
-        let job = CompileJob { deadline, output, run };
+        let home = reported(component::home_for(eng, sub_vtree, None, output.marginalizes()))?;
+        let job = CompileJob { deadline, output, run, constraints: substituted.as_ref().map(|s| &s.constraints) };
         let compiled = reported(compile_component(eng, sub_formula, &home, job))?;
         let sub_count = compiled.projected_count(eng).map_err(|_| GiveUp::OutOfMemory)?;
         peak = peak.max(compiled.peak_pairs);

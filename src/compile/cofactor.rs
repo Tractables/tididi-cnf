@@ -158,7 +158,8 @@ fn plan_cofactor(
     vtree: &Vtree,
 ) -> Result<Option<CofactorPlan>, OperationError> {
     let clauses = &ctx.clauses_at[t.idx()];
-    if clauses.len() < COFACTOR_MIN_CLAUSES {
+    // A constraint is no clause to condition literal by literal.
+    if clauses.len() < COFACTOR_MIN_CLAUSES || clauses.iter().any(|&ci| ctx.constraint(ci).is_some()) {
         return Ok(None);
     }
     // The smaller child when both qualify, the left one on a tie.
@@ -243,6 +244,7 @@ fn run_cofactor(
         clauses: &plan.rest,
         clauses_at: ctx.clauses_at,
         marginalize_schedule: None,
+        constraints: None,
     };
     let mut terms = Vec::with_capacity(plan.branches.len());
     for &a in &plan.branches {
