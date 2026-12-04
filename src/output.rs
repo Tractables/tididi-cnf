@@ -32,8 +32,8 @@ use crate::Error;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AnsweredBy {
     /// The compile answered: on the cascade, the first compile, of the Arjun
-    /// reduction when one was kept; on the streaming route, its one compile;
-    /// in the plain compile, the compile on the frontend's vtree.
+    /// reduction when one was kept; on a bundle, its one compile; in the
+    /// plain compile, the compile on the frontend's vtree.
     Compile,
     /// Preprocessing settled the count, so nothing was compiled: the formula
     /// was refuted, or no variable was left and the count is the lift.
@@ -459,7 +459,7 @@ pub(crate) struct Attribution {
     pub(crate) cascade_ms: Option<u128>,
 }
 
-/// A model count, the cascade's or the streaming route's, with what the record
+/// A model count, the cascade's or a bundle's, with what the record
 /// keeps beside it. Nothing is materialized as a diagram, so there are no
 /// diagram sizes beyond the compile peak.
 pub(crate) struct McAnswer {

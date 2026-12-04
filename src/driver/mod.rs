@@ -25,7 +25,7 @@ use crate::run::{Answer, Failure, Input};
 use crate::Error;
 use crate::output::{Stats, Verdict, record_compile, record_mc, record_pmc, record_pwmc, record_wmc};
 use crate::stage::{
-    Run, run_function_bundle, run_function_compile, run_mc_bundle, run_mc_count, run_mc_streaming, run_pmc_bundle,
+    Run, run_function_bundle, run_function_compile, run_mc_bundle, run_mc_count, run_pmc_bundle,
     run_pmc_count, run_pwmc_bundle, run_pwmc_count, run_wmc_bundle, run_wmc_count,
 };
 
@@ -117,8 +117,6 @@ fn parse_input(
     vitri.implicates_ms = crate::frontend::request::implicates_ms(
         &vitri,
         std::env::var_os("VITRI_IMPLICATES_MS").is_some(),
-        mode,
-        settings.vtree.is_some(),
         bundle.is_some(),
     )?
     .map(|ms| crate::budget::implicates_ms(ms, limits.time_limit_ms));
@@ -269,8 +267,6 @@ fn dispatch_mode(
             record_pmc(stats, run_pmc_count(run, problem)?)
         }
         Mode::Wmc => record_wmc(stats, config, run_wmc_count(run, &formula, meta.declared_weights())?),
-        // An explicit `--vtree` compiles on that vtree, without the cascade.
-        Mode::Mc if config.vtree.is_some() => record_mc(stats, config, run_mc_streaming(run, &formula)?),
         Mode::Mc => record_mc(stats, config, run_mc_count(run, &formula)?),
         Mode::Compile => record_compile(stats, run_function_compile(run, &formula)?),
     })
@@ -279,7 +275,7 @@ fn dispatch_mode(
 /// The run on a vitri bundle: the mode's compile of the bundle's reduced
 /// formula on the bundle's vtree, which nothing preprocesses again, with the
 /// record's lift carrying the answer back to the original formula. A compile
-/// that gives up is followed by what follows one on an explicit `--vtree`.
+/// that gives up gets no retry on another tree of its own.
 fn answer_bundle(
     run: &Run<'_>,
     stats: &mut Stats,

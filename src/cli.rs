@@ -122,8 +122,9 @@ Options:
                        pmc and pwmc use portfolio, and mc and wmc run the counting
                        cascade: Arjun reduces the formula, portfolio picks a vtree
                        for the reduced formula, and fallbacks follow if that
-                       compile gives up. With it, mc compiles on <spec> without
-                       the reduction, and wmc and a bundle refuse it.
+                       compile gives up. With it, mc builds its vtree for the
+                       reduced formula on <spec> and no stage builds another,
+                       and wmc and a bundle refuse it.
   --preprocess <{levels}>
                        Simplify the formula before the compile (full, the
                        default) or not (none). Applies to compile, mc and wmc;

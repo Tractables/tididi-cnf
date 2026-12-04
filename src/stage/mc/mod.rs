@@ -1,13 +1,14 @@
-//! The model count, on its three routes: the cascade from Arjun's reduction
-//! to a count, the streaming compile under an explicit `--vtree`, and the
-//! compile of a vitri bundle on its vtree. Before the cascade,
-//! `enumerate_first` tries to count the input by enumerating its models.
+//! The model count, on its two routes: the cascade from Arjun's reduction
+//! to a count, and the compile of a vitri bundle on its vtree. Before the
+//! cascade, `enumerate_first` tries to count the input by enumerating its
+//! models. Under `--vtree` the cascade builds its one tree on that
+//! construction, and of what follows a compile that gives up on it only the
+//! stages that build no tree run.
 //!
 //! `count_mc` is the cascade — vitri's MC frontend, the full-resolve
 //! short-circuit, then the primary compile and what follows it — and
 //! `run_mc_count` is the driver entry that hands back what it produced;
-//! `run_mc_streaming` and `run_mc_bundle` are the other routes' entries, which
-//! end in the same count of a preprocessed formula. The pieces they compose are
+//! `run_mc_bundle` is the bundle's entry. The pieces they compose are
 //! `attempt` (what a compile attempt is built from and how it compiles),
 //! `windows` (what each fallback may spend), `cascade` (the first compile
 //! and the table of fallbacks behind it), `support_enum` (the
@@ -139,7 +140,11 @@ fn run_mc_cascade(
         count_without_reduction(run, bundle.reduced, monotone, primary_vtree, session)
     };
     let Some(Recovered { count, peak_pairs, answered_by, cascade_ms }) = recovered else {
-        eprintln!("[mc] no answer: Shannon split gave up");
+        if run.config.explicit_vtree() {
+            eprintln!("[mc] no answer: no count on --vtree {}", run.config.vtree_spec());
+        } else {
+            eprintln!("[mc] no answer: Shannon split gave up");
+        }
         return None;
     };
     Some(McOutcome {
@@ -262,83 +267,24 @@ fn answered_vtree(run: &Run<'_>, answered_by: AnsweredBy, first: Option<String>)
     }
 }
 
-/// Integer MC on an explicit `--vtree`: one vitri simplify-only bundle, then
-/// the streaming per-component compile of the reduced formula, recovered by
-/// Shannon split when it fails. There is no fallback: this is already the
-/// single-construction route.
-///
-/// The reduced formula is already in the exact variable space to compile; the
-/// bundle's lift is the complete lift from that space to the input and is
-/// applied once, after recovery returns its count.
-pub(crate) fn run_mc_streaming(run: &Run<'_>, formula: &CnfFormula) -> Result<McAnswer, crate::Error> {
-    let bundle = crate::frontend::mc_streaming_preprocess(formula, run.config, run.deadline)
-        .map_err(crate::Error::stage_failed("mc preprocessing"))?;
-    let vitri::bundle::PreprocessBundle {
-        reduced,
-        record,
-        stages,
-        count_lift,
-        telemetry,
-        ..
-    } = bundle;
-    eprintln!(
-        "[mc] preprocessing: simplify={:?}, arjun={:?}, {}v/{}c, lift=2^{}, {}ms",
-        stages.simplify,
-        stages.arjun,
-        reduced.num_vars(),
-        reduced.clauses().len(),
-        count_lift.total_pow2(),
-        telemetry.total_ms,
-    );
-    if telemetry.backbone_found == formula.num_vars() as usize && formula.num_vars() > 0 {
-        // vitri keeps one forced variable live so downstream compilers do
-        // not need a zero-variable special case; the backbone count says the
-        // whole formula was forced.
-        eprintln!("[mc] preprocessing: every variable is a backbone");
-    }
-
-    // The first compile streams over the formula's components, building each
-    // vtree as the compile reaches it.
-    let compile = || super::count_streaming(run, &reduced, None).map_err(|give_up| Stopped::of(run, give_up));
-    let lift_pow2 = count_lift.total_pow2() as usize;
-    count_preprocessed(run, &reduced, record.unsat, lift_pow2, PreprocessReport::of(&telemetry), compile)
-}
-
 /// Integer MC of a vitri bundle's reduced formula, `reduced`, compiled one
 /// component at a time on the bundle's trees (`Config::bundle_tree`) with
 /// their implied clauses, as the cascade compiles the tree its frontend
-/// built, with nothing preprocessed. As on an explicit `--vtree`, a compile
-/// that fails is recovered by Shannon split, and the record's lift is applied
+/// built, with nothing preprocessed: settled by the bundle's record when it
+/// refuted the input or left no variable, and otherwise by the compile,
+/// recovered by Shannon split when it fails. The record's lift is applied
 /// once, to the answer.
 pub(crate) fn run_mc_bundle(
     run: &Run<'_>,
     reduced: &CnfFormula,
     record: &vitri::bundle::PreprocessRecord,
 ) -> Result<McAnswer, crate::Error> {
-    let compile = || {
-        let built = run.config.bundle_tree().expect("a bundle with a formula to compile has its vtree");
-        count_attempt(run, attempt_from_vitri_build(reduced.clone(), built.clone().bind(run), 0), run.deadline)
-    };
+    let lift_pow2 = record.count_lift_pow2 as usize;
     let preprocessing = PreprocessReport::of(&vitri::bundle::PreprocessTelemetry::default());
-    count_preprocessed(run, reduced, record.unsat, record.count_lift_pow2 as usize, preprocessing, compile)
-}
-
-/// The model count of `reduced`, what preprocessing left of the input, times
-/// `2^lift_pow2`: settled by the preprocessing when it refuted the input
-/// (`unsat`) or left no variable, and otherwise by `compile`, the first
-/// compile, recovered by Shannon split when it fails.
-fn count_preprocessed(
-    run: &Run<'_>,
-    reduced: &CnfFormula,
-    unsat: bool,
-    lift_pow2: usize,
-    preprocessing: PreprocessReport,
-    compile: impl FnOnce() -> Result<recovery::Counted, Stopped>,
-) -> Result<McAnswer, crate::Error> {
     // Preprocessing that settles the count leaves nothing to compile: no peak,
     // no compile time and no cascade.
-    if unsat || reduced.num_vars() == 0 {
-        let count = if unsat {
+    if record.unsat || reduced.num_vars() == 0 {
+        let count = if record.unsat {
             eprintln!("[mc] preprocessing: refuted the formula");
             num_bigint::BigUint::from(0u32)
         } else {
@@ -363,6 +309,10 @@ fn count_preprocessed(
     eprintln!("[mc] compile: start");
     // In-loop sub-vtree builds bill to `vtree_ms`, not `compile_ms`.
     let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
+    let compile = || {
+        let built = run.config.bundle_tree().expect("a bundle with a formula to compile has its vtree");
+        count_attempt(run, attempt_from_vitri_build(reduced.clone(), built.clone().bind(run), 0), run.deadline)
+    };
     // Each cofactor streams over its own components, building each vtree, on
     // the run's construction, as the compile reaches it.
     let cofactor = |run: &Run<'_>, form: &CnfFormula, _: Route| {

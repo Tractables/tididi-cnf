@@ -103,23 +103,6 @@ fn wmc_frontend_maps_unsat_without_a_weight_table() {
 }
 
 #[test]
-fn streaming_mc_preprocess_crosses_without_arjun_outputs() {
-    // With the stage off, vitri reports Arjun as not requested.
-    let parent = crate::config::Config {
-        preprocess_level: crate::config::PreprocessLevel::Full,
-        ..fixtures::minimal_config()
-    };
-    let bundle = mc_streaming_preprocess(&three_variable_formula(), &parent, None)
-        .expect("the simplify-only MC bundle crosses the boundary");
-    assert_eq!(
-        bundle.stages.arjun,
-        Some(vitri::bundle::StageOutcome::Skipped(
-            vitri::bundle::SkipReason::NotRequested,
-        )),
-    );
-}
-
-#[test]
 fn plain_mc_frontend_scopes_one_conversion_and_the_prepared_session() {
     let parent = crate::config::Config {
         preprocess_level: crate::config::PreprocessLevel::None,

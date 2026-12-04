@@ -41,12 +41,11 @@ they hold no logic of their own. One run goes:
    `--mode` the header contradicts and `--mode mc` or `--mode pmc` beside
    `c p weight` lines. `Settings::refuse_inert` then refuses every setting
    that mode would ignore, all of those checks in one place, and `driver`
-   dispatches on the mode; MC takes the cascade unless `--vtree` names a
-   spec.
+   dispatches on the mode; under `--vtree` MC's cascade compiles on that
+   spec alone, and no fallback builds another tree.
 4. **Preprocessing and vtree, per route.** The compile, MC cascade and WMC
    routes get the reduced formula and its vtree from one vitri call
-   (`frontend`). MC under an explicit `--vtree` simplifies once and
-   builds a vtree per component through `vtree`. PMC and PWMC run their
+   (`frontend`), on `--vtree`'s construction when it is given. PMC and PWMC run their
    own projection preprocessing. `--preprocess` sets vitri's simplify chain
    ([vitri's preprocessing guide](https://github.com/Tractables/vitri/blob/main/docs/preprocessing.md))
    on the other routes; PMC and PWMC refuse it, since their projection chain
@@ -116,7 +115,7 @@ driver to record.
 | `mod.rs` | `Run`, what every stage reads: the engine, the configuration, the run's deadline, what the run sets for its compiles and where the run names the tree its main compile starts on. `run_isolated`, which a leaf compile that may panic runs under, and `count_streaming`, the component-at-a-time count the model count and the projected weighted count share. |
 | `attempt.rs` | What the plain compile and the model count share around one compile: why it stopped, the compile under panic isolation, and the bisection retry after a first compile that stopped. |
 | `function.rs` | The plain compile: vitri's compile preprocessing, the compile on the vtree paired with it, the bisection retry, and the expansion back to the original variables. |
-| `mc/` | The model count. The cascade: Arjun reduces the formula, the primary compile runs on the reduction, then the fallbacks, support enumeration among them, and Shannon split when they fail. The streaming compile under an explicit `--vtree`, with Shannon split behind it. One recovery orders both. |
+| `mc/` | The model count. The cascade: Arjun reduces the formula, the primary compile runs on the reduction, then the fallbacks, support enumeration among them, and Shannon split when they fail. Under an explicit `--vtree`, the primary compile on that tree, with only the fallbacks that build no tree. One recovery orders the cascade and a bundle's compile. |
 | `wmc.rs` | The weighted count: Arjun's reduction first, then the simplified formula. |
 | `pmc.rs` | The projected count: a first compile, show-variable conditioning when it fails, and a last compile on the time left. |
 | `pwmc.rs` | The projected weighted count, the independent-component decomposition two of its stages share, and the weighted compile it ends in. |

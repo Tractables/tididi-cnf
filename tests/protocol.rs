@@ -3,9 +3,9 @@
 //! Each row runs the binary once and compares its exit status, stdout and
 //! stderr — the `--stats` record included — against a checked-in file under
 //! `tests/data/protocol/`. Between them the rows cover every mode
-//! (`--mode compile`, `mc`, `wmc`, `pmc` and `pwmc`) and both integer-MC
-//! entries: `--mode mc` without `--vtree` runs the cascade, and with
-//! `--vtree` the streaming entry, `run_mc_streaming` in `src/stage/mc/mod.rs`.
+//! (`--mode compile`, `mc`, `wmc`, `pmc` and `pwmc`), and `--mode mc` both
+//! without `--vtree` and on a given `--vtree`, where no stage of the cascade
+//! builds another tree.
 //!
 //! This is a transcript pin, not a correctness check. It says a refactor left
 //! the counts, the stage that answered and the candidate, the probe and node
@@ -321,11 +321,12 @@ protocol_rows! {
     pwmc_compile:         ["--mode", "pwmc", "--vtree", "flowcutter-primal:budget=1000steps,iters=10", "--time-limit-ms", "3600000"],
                           "tests/data/pwmc_banded.cnf", env [("VITRI_IMPLICATES_MS", "20000")];
 
-    // --- the streaming entry: --mode mc with an explicit --vtree -----------
-    stream_mc_s641:       ["--mode", "mc", "--vtree", "portfolio"], "tests/data/cnfs/iscas89/s641.scan.cnf";
-    stream_mc_all_backbone: ["--mode", "mc", "--vtree", "portfolio"], "tests/data/cnfs/pmc/bmc/cnt06.shuffled.cnf";
-    stream_mc_tiny:       ["--mode", "mc", "--vtree", "portfolio"], "tests/data/mc_header_tiny.cnf";
-    stream_mc_onehot:     ["--mode", "mc", "--vtree", "portfolio"], "tests/data/onehot_free_residual.cnf";
+    // --- --mode mc on a given --vtree: no stage builds another tree --------
+    vtree_mc_s641:        ["--mode", "mc", "--vtree", "flowcutter-primal:budget=1000steps,iters=10"],
+                          "tests/data/cnfs/iscas89/s641.scan.cnf";
+    vtree_mc_all_backbone: ["--mode", "mc", "--vtree", "portfolio"], "tests/data/cnfs/pmc/bmc/cnt06.shuffled.cnf";
+    vtree_mc_tiny:        ["--mode", "mc", "--vtree", "portfolio"], "tests/data/mc_header_tiny.cnf";
+    vtree_mc_onehot:      ["--mode", "mc", "--vtree", "portfolio"], "tests/data/onehot_free_residual.cnf";
 }
 
 /// The normalizer must blank clock and counter readings and nothing else.

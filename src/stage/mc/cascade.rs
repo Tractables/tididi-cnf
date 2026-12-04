@@ -5,7 +5,9 @@
 //! when vitri kept none, on the simplified formula
 //! ([`count_without_reduction`]). When it fails, [`count_with_recovery`] runs
 //! the rows of [`KEPT`] or [`NOT_KEPT`] in order, the first that answers ends
-//! the count, and Shannon split follows when none does. A row is a
+//! the count, and Shannon split follows when none does; on a tree the
+//! caller gave (`--vtree`) only the rows that build no tree run
+//! ([`Fallback::builds_tree`]), and no split. A row is a
 //! [`Fallback`]: [`Fallback::runs`] says when it is skipped,
 //! [`Fallback::window`] what it may spend (the arithmetic is in `windows`),
 //! and [`Fallback::count`] what it does. Every row that answers folds its own
@@ -157,6 +159,10 @@ impl Fallback {
     /// Whether the row runs, by what the cascade holds and has seen. A skip
     /// a reader chasing a lost instance needs says so on stderr.
     fn runs(self, cx: &Cascade<'_, '_>) -> bool {
+        // On a tree the caller gave, no row builds another.
+        if cx.run.config.explicit_vtree() && self.builds_tree() {
+            return false;
+        }
         match self {
             Fallback::BisectRetry => cx.kept.is_some() && cx.stopped.is_some(),
             Fallback::NoSbvaRetry => cx.no_sbva.is_some(),
@@ -226,6 +232,12 @@ impl Fallback {
         }
     }
 
+    /// Whether the row compiles on a tree of its own: every row but the
+    /// enumeration, which compiles nothing.
+    fn builds_tree(self) -> bool {
+        !matches!(self, Fallback::SupportEnum(_))
+    }
+
     fn answered_by(self) -> AnsweredBy {
         match self {
             Fallback::BisectRetry => AnsweredBy::BisectRetry,
@@ -285,10 +297,14 @@ pub(super) fn count_cofactor(run: &Run<'_>, form: &CnfFormula, route: Route) -> 
     })
 }
 
-/// Whether the no-SBVA retry may run behind the primary compile: the input is
-/// coloring-like, as vitri's structure profile reads it, and vitri's SBVA
-/// policy is on. Says so on stderr when it is.
+/// Whether the no-SBVA retry may run behind the primary compile: the run
+/// picks its own trees (no `--vtree`), the input is coloring-like, as vitri's
+/// structure profile reads it, and vitri's SBVA policy is on. Says so on
+/// stderr when it is.
 pub(super) fn arm_no_sbva_retry(config: &Config) -> bool {
+    if config.explicit_vtree() {
+        return false;
+    }
     let Some(profile) = config.source_structure_profile.filter(|profile| profile.coloring_like) else {
         return false;
     };
@@ -449,7 +465,8 @@ fn the_same_formula(reduction: &CnfFormula, form: &CnfFormula) -> bool {
 
 /// The kept reduction: compile it on the vtree vitri built for it, under
 /// [`count_with_recovery`], with [`KEPT`] behind it and Shannon split behind
-/// them. `None` when nothing answered; the stage that gave up has said so.
+/// them; on a given tree only the rows that build no tree, and no split.
+/// `None` when nothing answered; the stage that gave up has said so.
 ///
 /// vitri's own clause-growth policy already discarded the reductions it did not
 /// want (they arrive at [`count_without_reduction`]), so this crate runs no
@@ -477,7 +494,7 @@ pub(super) fn count_primary(
         }
         .run(&KEPT)
     };
-    count_with_recovery(run, compile_formula, first, Some(&fallbacks), &Route::ALL, count_cofactor)
+    count_with_recovery(run, compile_formula, first, Some(&fallbacks), split_routes(run), count_cofactor)
 }
 
 /// No kept reduction: name the tree, then compile the simplified formula,
@@ -498,7 +515,14 @@ pub(super) fn count_without_reduction(
     let fallbacks = |_: &Stopped| {
         Cascade { session: Some(session), monotone, ..Cascade::new(run, &formula) }.run(&NOT_KEPT)
     };
-    count_with_recovery(run, &formula, first, Some(&fallbacks), &Route::ALL, count_cofactor)
+    count_with_recovery(run, &formula, first, Some(&fallbacks), split_routes(run), count_cofactor)
+}
+
+/// The routes Shannon split counts a cofactor on when the fallbacks give no
+/// count: both, or none on a tree the caller gave (`--vtree`), since every
+/// cofactor compiles on a tree of its own.
+fn split_routes(run: &Run<'_>) -> &'static [Route] {
+    if run.config.explicit_vtree() { &[] } else { &Route::ALL }
 }
 
 #[cfg(test)]

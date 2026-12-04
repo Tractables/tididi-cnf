@@ -513,8 +513,8 @@ fn decompose_reduced(run: &Run<'_>, problem: &Problem<Weighted>) -> Step<Weighte
 /// PWMC degenerates to projected model counting, or any uniform "5 5"-style
 /// weighting — each model contributes the same constant ∏_{show} w_pos
 /// regardless of assignment, so PWMC = (∏_{show} w_pos) × PMC. Stream the
-/// integer projected count, by the streaming count the model count uses under
-/// an explicit `--vtree`, with the hidden variables forgotten, and scale,
+/// integer projected count by the streaming count ([`super::count_streaming`])
+/// with the hidden variables forgotten, and scale,
 /// instead of the monolithic Boolean compile + rational fold, which must
 /// materialize the whole diagram that streaming never builds. On a decline
 /// (deadline/OOM) the monolithic stage follows. Projected vars are weight-1

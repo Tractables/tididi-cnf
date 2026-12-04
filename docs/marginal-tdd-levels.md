@@ -78,5 +78,5 @@ formula back to the input (`ArjunReduction::lift_pow2` and the driver's
 own count lift) is folded once where a compile attempt's count is returned,
 outside this loop. Its callers are the MC compile attempt
 (`src/stage/mc/attempt.rs`) and `stage::count_streaming`
-(`src/stage/mod.rs`), which the streaming MC under an explicit `--vtree` and
-PWMC's symmetric-weight path share.
+(`src/stage/mod.rs`), which the Shannon split of an MC bundle and PWMC's
+symmetric-weight path share.

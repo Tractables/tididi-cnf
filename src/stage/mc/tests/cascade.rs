@@ -132,3 +132,31 @@ fn a_reduction_that_removed_nothing_is_the_same_formula() {
     let fewer: Vec<&[i32]> = refs.iter().copied().filter(|c| c.iter().all(|l| l.unsigned_abs() != 1)).collect();
     assert!(!super::the_same_formula(&dimacs(50, &fewer), &form), "a variable went");
 }
+
+/// On a tree the caller gave, of the rows behind a kept reduction only the
+/// enumeration runs, and of those behind none, nothing; without one, every
+/// row whose condition holds runs.
+#[test]
+fn a_given_tree_runs_only_the_rows_that_build_no_tree() {
+    use super::{Fallback, ProbeMode};
+    use crate::test_support::dimacs;
+    let formula = dimacs(3, &[&[1, 2], &[2, 3]]);
+    let ar = crate::frontend::record::ArjunReduction {
+        formula: dimacs(2, &[&[1, 2]]),
+        lift_pow2: 0,
+        support: crate::problem::ShowSet::from_vars(std::iter::empty()),
+    };
+    let stopped = super::Stopped::Memory { refused_bytes: None };
+    let eng = &tididi::Engine::new();
+    let rows = [Fallback::BisectRetry, Fallback::SupportEnum(ProbeMode::DeferWhenDisproved), Fallback::UnreducedRetry, Fallback::MonotoneReduction];
+    for vtree in [None, Some("linear".to_owned())] {
+        let given = vtree.is_some();
+        let config = crate::config::Config { vtree, ..crate::test_support::minimal_config() };
+        let run = crate::test_support::run(eng, &config);
+        let cx = super::Cascade { kept: Some(&ar), stopped: Some(&stopped), monotone: true, ..super::Cascade::new(&run, &formula) };
+        for row in rows {
+            assert_eq!(row.runs(&cx), !given || !row.builds_tree(), "{row:?} on a given tree: {given}");
+        }
+        assert_eq!(super::split_routes(&run).is_empty(), given);
+    }
+}

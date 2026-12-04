@@ -4,8 +4,7 @@
 //! The entry points here run a frontend: vitri's preprocessing and vtree
 //! construction as one call, so the reduced formula and the tree built for it
 //! cross the boundary together, and each frontend hands its driver a single
-//! value; or the preprocessing alone, for the model count under an explicit
-//! `--vtree`. vitri owns the pairing: every tree it builds has one leaf per
+//! value. vitri owns the pairing: every tree it builds has one leaf per
 //! reduced variable, and it builds none for a refuted or fully resolved
 //! record, so nothing here re-checks it. [`request`] builds every vitri
 //! request from the run's configuration, [`record`] reads what a
@@ -152,18 +151,6 @@ impl WmcVtree {
         add_implied_clauses(&mut built, formula, parent, &frontend_config(parent, vitri::cnf::Mode::Wmc, deadline, false));
         vtree_build_from_vitri(built)
     }
-}
-
-/// Simplify-only preprocessing for the streaming model count (an explicit
-/// `--vtree`). Arjun is not requested, so the reduced formula and the
-/// simplify lift it returns are all the preprocessing the compile gets.
-pub(crate) fn mc_streaming_preprocess(
-    formula: &CnfFormula,
-    parent: &Config,
-    deadline: Option<std::time::Instant>,
-) -> Result<PreprocessBundle, vitri::VitriError> {
-    let config = frontend_config(parent, vitri::cnf::Mode::Mc, deadline, false);
-    parent.vtree_time.budgeted(|| vitri::bundle::preprocess(formula, &vitri::cnf::CnfMeta::default(), &config))
 }
 
 /// Run vitri's paired function-preserving preprocess + vtree frontend and

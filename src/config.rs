@@ -158,9 +158,9 @@ impl Settings {
 /// instance, and what the run's vtree constructions share,
 /// `portfolio_history` and `vtree_time`.
 pub(crate) struct Config {
-    /// `--vtree`, when the caller gave it. Without it the model and weighted
-    /// counts run their cascades; with it the model count compiles on it
-    /// directly and the weighted count refuses it.
+    /// `--vtree`, when the caller gave it: the construction every frontend
+    /// builds its tree on, and under the model count the only tree: no
+    /// fallback builds or picks another. The weighted count refuses it.
     pub(crate) vtree: Option<String>,
     /// The portfolio's record of the vtrees it has built, shared by every
     /// vtree request of the run.

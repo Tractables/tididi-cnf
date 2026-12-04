@@ -100,12 +100,13 @@ pub(super) struct Recovered {
 /// Count `formula` by `first`, the first compile, and on its failure by the
 /// recovery the module doc describes: `fallbacks`, when the caller has any,
 /// then a Shannon split whose cofactors `cofactor` counts on each of
-/// `routes`, on the run as a cofactor's compile sees it. Each fallback names the stage that answered.
+/// `routes`, on the run as a cofactor's compile sees it; with no route there
+/// is no split. Each fallback names the stage that answered.
 /// Peak sizes combine by `max` across the split.
 ///
 /// Prints the stage that answered and the wall it took. `None` when nothing
-/// answered: the run's wall passed, or the split ran out of variables to
-/// branch on.
+/// answered: the run's wall passed, the first compile failed with no
+/// recovery behind it, or the split ran out of variables to branch on.
 pub(super) fn count_with_recovery(
     run: &Run<'_>,
     formula: &CnfFormula,
@@ -138,6 +139,9 @@ pub(super) fn count_with_recovery(
         if let Ok(Some((counted, answered_by))) = panic::catch_unwind(panic::AssertUnwindSafe(|| fallbacks(&trigger))) {
             return answered(counted, answered_by);
         }
+    }
+    if routes.is_empty() {
+        return None;
     }
     let cofactor_run = Run { compile: CompileRun { cofactor: true, ..run.compile }, ..*run };
     let tally = Tally { offered: routes, ..Tally::default() };

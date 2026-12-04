@@ -59,9 +59,8 @@ refuses where it would do nothing:
   120 s time limit: a longer limit grows it by the square root of the
   ratio (10,954 ms at 3,600 s by default), and a shorter limit or none keeps it. `wmc` looks for the simplified
   formula's clauses only when it compiles that formula, after the
-  Arjun-reduced formula gives no answer. In `mc` under
-  `--vtree` and on a bundle, which brings its clauses in its own files, there
-  is no pass, and a nonzero value is refused. A tree built after a compile
+  Arjun-reduced formula gives no answer. On a bundle, which brings its
+  clauses in its own files, there is no pass, and a nonzero value is refused. A tree built after a compile
   gives up gets no clauses, and neither do the trees of a projected count's
   conditioning branches.
 

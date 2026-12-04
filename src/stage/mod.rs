@@ -5,7 +5,8 @@
 //! compile on the vtree paired with it, and the bisection retry behind it.
 //! `mc/` is the model count: Arjun reduces the formula, the primary compile
 //! runs on the reduction, and the fallbacks and Shannon split follow it; under
-//! an explicit `--vtree` the streaming compile runs instead. Each mode also
+//! an explicit `--vtree` that tree is the only one and no stage builds
+//! another. Each mode also
 //! answers a vitri bundle, compiling its reduced formula on its vtree.
 //! `wmc.rs` is the weighted count, `pmc.rs` the projected count and `pwmc.rs`
 //! the weighted projected count. `projected.rs` is what the two projected
@@ -15,7 +16,7 @@
 //! separator. Every stage reads the run through [`Run`], a leaf compile that
 //! may panic runs under [`run_isolated`] or, in the plain compile and the
 //! model count, [`attempt::compiled`], those two share the bisection retry
-//! (`attempt.rs`), and the model count and the
+//! (`attempt.rs`), and the model count's Shannon split on a bundle and the
 //! weighted projected count share [`count_streaming`]. All of them call
 //! `compile`, `vtree` and `enumeration`; nothing below them calls back up
 //! here.
@@ -44,7 +45,7 @@ mod structured_count;
 mod wmc;
 
 pub(crate) use function::{run_function_bundle, run_function_compile};
-pub(crate) use mc::{run_mc_bundle, run_mc_count, run_mc_streaming};
+pub(crate) use mc::{run_mc_bundle, run_mc_count};
 pub(crate) use pmc::{run_pmc_bundle, run_pmc_count};
 pub(crate) use pwmc::{run_pwmc_bundle, run_pwmc_count};
 pub(crate) use wmc::{run_wmc_bundle, run_wmc_count};

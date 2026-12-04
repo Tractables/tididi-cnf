@@ -15,7 +15,7 @@
 //! this compiler sets is set in one of the three.
 
 use crate::Error;
-use crate::config::{Config, Mode, PreprocessLevel};
+use crate::config::{Config, PreprocessLevel};
 use crate::vtree::{VtreeOptions, resolve_vitri_selection_ctx};
 
 /// Read and check vitri's environment settings for the run starting now.
@@ -72,50 +72,32 @@ pub(crate) const DEFAULT_IMPLICATES_MS: u64 = 2_000;
 /// `config` holds what vitri read from `VITRI_IMPLICATES_MS`, where `0`
 /// turns the pass off, and `env_set` says whether the variable is set at
 /// all; unset gives [`DEFAULT_IMPLICATES_MS`]. Every mode conjoins the
-/// clauses on the tree its main compile runs on, except the model count
-/// under an explicit `--vtree` (`explicit_vtree`), whose streaming route
-/// builds each component's tree as it reaches it; and a bundle brings the
-/// clauses vitri wrote for it. There the default gives no pass.
+/// clauses on the tree its main compile runs on, except on a `bundle`, which
+/// brings the clauses vitri wrote for it. There the default gives no pass.
 ///
 /// # Errors
 ///
-/// [`Error`] when `VITRI_IMPLICATES_MS` asks for the pass in a run that
-/// would not conjoin the clauses.
-pub(crate) fn implicates_ms(
-    config: &vitri::RunConfig,
-    env_set: bool,
-    mode: Mode,
-    explicit_vtree: bool,
-    bundle: bool,
-) -> Result<Option<u64>, Error> {
-    let inert = if bundle {
-        Some("the input is a vitri bundle, which brings any implied clauses in its own files")
-    } else if mode == Mode::Mc && explicit_vtree {
-        Some(
-            "the model count under --vtree builds each component's tree as its compile reaches it, \
-             and finds no clauses over them",
-        )
-    } else {
-        None
-    };
-    match (env_set, inert) {
-        (false, None) => Ok(Some(DEFAULT_IMPLICATES_MS)),
-        (false, Some(_)) => Ok(None),
-        (true, Some(why)) if config.implicates_ms.is_some() => Err(Error::Environment(format!(
-            "VITRI_IMPLICATES_MS is set, but {why}, so the variable would do nothing; unset it."
-        ))),
+/// [`Error`] when `VITRI_IMPLICATES_MS` asks for the pass on a bundle.
+pub(crate) fn implicates_ms(config: &vitri::RunConfig, env_set: bool, bundle: bool) -> Result<Option<u64>, Error> {
+    match (env_set, bundle) {
+        (false, false) => Ok(Some(DEFAULT_IMPLICATES_MS)),
+        (false, true) => Ok(None),
+        (true, true) if config.implicates_ms.is_some() => Err(Error::Environment(
+            "VITRI_IMPLICATES_MS is set, but the input is a vitri bundle, which brings any implied \
+             clauses in its own files, so the variable would do nothing; unset it."
+                .to_owned(),
+        )),
         (true, _) => Ok(config.implicates_ms),
     }
 }
 
 /// The run's frontend: the run's vitri settings under its wall, the parent's
 /// simplify level with [`equivalence_budget_ms`] for its SAT equivalence
-/// probing, and a portfolio vtree paired with the reduced formula.
+/// probing, and a vtree of the run's construction (`--vtree`, or the
+/// portfolio) paired with the reduced formula.
 /// `arjun` keeps vitri's Arjun stage as the run's vitri settings have it
 /// (retaining its input checkpoint for a counting run, whose cascade may retry
-/// from it) or switches it off. Function compilation asks for the parent's
-/// own vtree spelling, which vitri validates when the run starts; every
-/// counting mode asks for the portfolio. vitri's implied-clause pass is off:
+/// from it) or switches it off. vitri's implied-clause pass is off:
 /// the frontend's caller runs it on the tree of the run's main compile
 /// ([`super::TreeFor`]), so a retry from the frontend's session and a
 /// cofactor's frontend find no clauses.
@@ -135,11 +117,7 @@ pub(crate) fn frontend_config(
     if config.stages.simplify && config.simplify.equivalence_budget_ms.is_some() {
         config.simplify.equivalence_budget_ms = Some(equivalence_budget_ms(parent.time_limit_ms));
     }
-    if mode == vitri::cnf::Mode::Compile {
-        config.vtree_spec = parent.vtree_spec().to_owned();
-    } else {
-        config.vtree_spec = "portfolio".to_owned();
-    }
+    config.vtree_spec = parent.vtree_spec().to_owned();
     if arjun {
         config.retain_arjun_input = mode != vitri::cnf::Mode::Compile;
     } else {
