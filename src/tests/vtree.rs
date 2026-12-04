@@ -65,6 +65,7 @@ fn component_trees_retain_run_context_and_share_batch_limits() {
                 },
             ]),
             implied: Vec::new(),
+            marks: None,
         }
         .bind(&crate::test_support::run(engine, &crate::test_support::minimal_config()));
         assert!(Arc::ptr_eq(built.root.context(), &context));
@@ -261,7 +262,7 @@ fn a_whole_build_conjoins_its_implied_clauses_and_keeps_the_count() {
     let formula = dimacs(3, &[[1, 2], [-2, 3]]);
     let lit = |var: usize| vitri::cnf::Literal::new(vitri::cnf::VarId::from_idx(var - 1), true);
     let implied = vitri::cnf::Clause { literals: vec![lit(1), lit(3)] };
-    let built = VtreeBuild { root: Arc::new(Vtree::balanced(3)), components: None, implied: vec![implied.clone()] };
+    let built = VtreeBuild { root: Arc::new(Vtree::balanced(3)), components: None, implied: vec![implied.clone()], marks: None };
 
     let conjoined = built.conjoined(&formula);
     assert_eq!(conjoined.clauses().len(), 3);

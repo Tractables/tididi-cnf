@@ -149,6 +149,10 @@ pub struct VtreeBuild {
     /// [`Component`] instead. Empty unless vitri's implied-clause pass ran
     /// and found some.
     pub implied: Vec<vitri::cnf::Clause>,
+    /// The marked gates of the formula this build is over, when vitri marked
+    /// some and built the tree around them; a compile of that formula on
+    /// `root` evaluates them ([`crate::compile`]'s gates).
+    pub marks: Option<Arc<vitri::preprocess::GateMarks>>,
 }
 
 impl VtreeBuild {
@@ -368,7 +372,7 @@ pub(crate) fn vtree_build_from_vitri(built: vitri::component::VtreeBuild) -> Vtr
     });
     let implied = if components.is_none() { implied_clauses.next().unwrap_or_default() } else { Vec::new() };
 
-    VtreeBuild { root: Arc::new(vtree_from_vitri(&vtree)), components, implied }
+    VtreeBuild { root: Arc::new(vtree_from_vitri(&vtree)), components, implied, marks: None }
 }
 
 /// Every standalone construction goes through here, so its selection context

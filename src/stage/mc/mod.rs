@@ -98,6 +98,13 @@ fn run_mc_cascade(
     let simplify_pow2 = bundle.count_lift.simplify_pow2;
     let preprocessing = bundle.telemetry;
     let reduction = reduction(bundle.stages.arjun.as_ref());
+    if let Some(marks) = &bundle.gate_marks {
+        eprintln!(
+            "[mc] marks: {} gates marked, {} variables left",
+            marks.definitions.len(),
+            marks.unmarked
+        );
+    }
     // A formula the preprocessing settled ends here, with nothing compiled.
     let primary_vtree = match attempt.vtree {
         crate::frontend::FrontendVtree::Built(built) => built.bind(run),

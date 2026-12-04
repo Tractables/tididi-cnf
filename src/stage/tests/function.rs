@@ -61,7 +61,7 @@ fn a_compile_out_of_memory_on_its_vtree_answers_on_the_bisection() {
         let _budget = eng.limits().edit(|limits| limits.with_memory_budget_bytes(Some(BUDGET_BYTES)));
         let linear = |run: &Run<'_>| {
             let root = crate::vtree::build_vtree(&formula, "linear", &VtreeOptions::default()).unwrap();
-            VtreeBuild { root, components: None, implied: Vec::new() }.bind(run)
+            VtreeBuild { root, components: None, implied: Vec::new(), marks: None }.bind(run)
         };
         let explicit = Config { vtree: Some("linear".to_owned()), ..crate::test_support::minimal_config() };
         let explicit = crate::test_support::run(eng, &explicit);

@@ -182,7 +182,13 @@ pub(crate) fn compile_frontend(
 /// session, into the compiler's types, converting the vtree once and adding
 /// its construction to the run's `vtree_time`.
 pub(crate) fn mc_frontend_attempt(run: vitri::bundle::VitriRun, parent: &Config) -> McFrontendAttempt {
-    McFrontendAttempt { preprocessed: run.preprocessed, vtree: frontend_vtree(run.vtree, parent) }
+    let mut vtree = frontend_vtree(run.vtree, parent);
+    // The tree vitri built around the marked gates is the one their marks
+    // are for.
+    if let FrontendVtree::Built(built) = &mut vtree {
+        built.marks = run.preprocessed.gate_marks.clone().map(std::sync::Arc::new);
+    }
+    McFrontendAttempt { preprocessed: run.preprocessed, vtree }
 }
 
 /// A frontend's vtree in the compiler's type, its construction time charged
@@ -244,7 +250,11 @@ pub(crate) fn with_mc_frontend_adjusted<R>(
     let selection = run_selection(parent)?;
     let mut session = parent.vtree_time.budgeted(|| vitri::bundle::frontend(formula, &meta, &config, &selection))?;
     let mut run = parent.vtree_time.count(|| session.prepare())?;
-    if let (TreeFor::MainCompile, vitri::bundle::RunVtree::Built(built)) = (tree, &mut run.vtree) {
+    // Implied clauses over marked gates would be clauses on variables the
+    // compile evaluates away.
+    if let (TreeFor::MainCompile, vitri::bundle::RunVtree::Built(built), None) =
+        (tree, &mut run.vtree, &run.preprocessed.gate_marks)
+    {
         add_implied_clauses(built, &run.preprocessed.reduced, parent, &config);
     }
     let attempt = mc_frontend_attempt(run, parent);

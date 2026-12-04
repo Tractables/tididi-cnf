@@ -118,7 +118,7 @@ fn read_vtree_build(dir: &Path, reduced: &CnfFormula) -> Result<VtreeBuild, Erro
             Some(entry) => implied_of(entry, reduced.num_vars() as usize)?,
             None => Vec::new(),
         };
-        return Ok(VtreeBuild { root, components: None, implied });
+        return Ok(VtreeBuild { root, components: None, implied, marks: None });
     }
     // The component each reduced variable is in. `check_partition` refuses
     // a variable the formula does not have, or one in two components.
@@ -143,7 +143,7 @@ fn read_vtree_build(dir: &Path, reduced: &CnfFormula) -> Result<VtreeBuild, Erro
         }
     }
     check_partition(reduced, &components).map_err(|give_up| misfit(&manifest_path, give_up))?;
-    Ok(VtreeBuild { root, components: Some(components), implied: Vec::new() })
+    Ok(VtreeBuild { root, components: Some(components), implied: Vec::new(), marks: None })
 }
 
 /// The implied clauses at `path`, DIMACS over the `num_vars` variables of

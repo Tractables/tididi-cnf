@@ -15,7 +15,7 @@ fn attempt(formula: &CnfFormula) -> CompileAttempt {
             crate::vtree::ComponentVtree { vtree, component }
         })
         .collect();
-    CompileAttempt { formula: formula.clone(), components, lift_pow2: 0 }
+    CompileAttempt { formula: formula.clone(), components, lift_pow2: 0, marks: None }
 }
 
 /// Two identical components compile to the product of their counts, and

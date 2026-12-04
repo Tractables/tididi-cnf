@@ -37,6 +37,8 @@ pub(super) struct CompileAttempt {
     /// a cofactor compiled as it stands carry 0: each compiles its formula
     /// directly.
     pub(super) lift_pow2: u32,
+    /// The formula's marked gates, which the compile evaluates.
+    pub(super) marks: Option<std::sync::Arc<vitri::preprocess::GateMarks>>,
 }
 
 /// Compile `attempt`: `model_count_streaming` over its pre-built vtrees,
@@ -45,12 +47,11 @@ pub(super) struct CompileAttempt {
 /// attempt's `lift_pow2`, or why the compile gave no count; a panic is
 /// logged as `[mc] compile: panicked: ...`.
 pub(super) fn count_attempt(run: &Run<'_>, attempt: CompileAttempt, deadline: Option<Instant>) -> Result<Counted, Stopped> {
-    let CompileAttempt { formula, components, lift_pow2 } = attempt;
+    let CompileAttempt { formula, components, lift_pow2, marks } = attempt;
     let (components, vtrees): (Vec<_>, Vec<_>) = components.into_iter().map(|cv| (cv.component, cv.vtree)).unzip();
     // The compile asks for one vtree per component, in order.
     let mut vtrees = vtrees.into_iter();
-    // A plain model count substitutes the gates that read only inputs.
-    let compile = crate::compile::CompileRun { gates: true, ..run.compile };
+    let compile = crate::compile::CompileRun { marks: marks.as_ref(), ..run.compile };
     let (count, peak) = compiled(run, "[mc] compile", || {
         model_count_streaming(run.eng, &formula, &components, |_sub| vtrees.next(), None, deadline, compile)
     })?;
@@ -91,11 +92,12 @@ pub(super) fn attempt_from_vitri_build(
     built: VtreeBuild,
     lift_pow2: u32,
 ) -> CompileAttempt {
+    let marks = built.marks;
     let components = built.components.unwrap_or_else(|| {
         let component = Component { implied: built.implied, ..whole_formula_component(&formula) };
         vec![ComponentVtree { vtree: built.root, component }]
     });
-    CompileAttempt { formula, components, lift_pow2 }
+    CompileAttempt { formula, components, lift_pow2, marks }
 }
 
 /// An attempt for `formula` on the construction `spec`, every component's

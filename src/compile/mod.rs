@@ -92,9 +92,10 @@ pub(crate) struct CompileRun<'a> {
     /// ([`crate::mem::footprint_near_limit`]), so that a retry gets the time
     /// after it; `None` runs to the deadline.
     pub(crate) retry_cut: Option<std::time::Instant>,
-    /// Substitute each component's gates that read only inputs before its
-    /// compile ([`gates`]); a plain model count's.
-    pub(crate) gates: bool,
+    /// The marked gates of the formula, which each component's compile
+    /// evaluates in place of their variables ([`gates`]); a plain model
+    /// count's, when vitri marked some.
+    pub(crate) marks: Option<&'a std::sync::Arc<vitri::preprocess::GateMarks>>,
 }
 
 /// Why a compile has no diagram to return.
@@ -631,10 +632,16 @@ where
         let sub_formula = scratch.sub();
         let sub_vtree = build_sub_vtree(sub_formula).ok_or(GiveUp::Stopped)?;
         reported(component::check_vtree(sub_formula.num_vars(), &sub_vtree))?;
-        let substituted = if run.gates && forget.is_none() { gates::substitute(sub_formula, &sub_vtree) } else { None };
+        let substituted = match run.marks {
+            Some(marks) if forget.is_none() => gates::substitute(sub_formula, &sub_vtree, marks, &comp.local_to_global),
+            _ => None,
+        };
         if let Some(s) = &substituted {
+            if s.refuted {
+                return Ok((BigUint::ZERO, peak));
+            }
             eprintln!(
-                "[mc] gates: {} gates that read only inputs substituted, {} constraints; {} of {} variables, {} of {} clauses left",
+                "[mc] gates: {} marked gates evaluated, {} constraints; {} of {} variables, {} of {} clauses left",
                 s.gates,
                 s.constraints.len(),
                 s.formula.num_vars(),

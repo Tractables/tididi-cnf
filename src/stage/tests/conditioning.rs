@@ -98,7 +98,7 @@ fn the_projected_compile_answers_to_the_deadline_it_is_handed() {
     let f = wide_formula(40, 150);
     let root =
         crate::vtree::build_vtree(&f, "minfill-primal", &crate::vtree::VtreeOptions::default()).unwrap();
-    let built = crate::vtree::VtreeBuild { root, components: None, implied: Vec::new() };
+    let built = crate::vtree::VtreeBuild { root, components: None, implied: Vec::new(), marks: None };
     let forget: Vec<tididi::vtree::VarId> = (1..=8).map(tididi::vtree::VarId).collect();
 
     let g = projected_compile(run, &f, &built, &forget, None).expect("an unbounded projected compile declined");
