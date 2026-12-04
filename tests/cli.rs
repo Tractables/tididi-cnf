@@ -422,38 +422,29 @@ fn counts_run_the_cascade_without_vtree() {
     assert!(record.get("arjun_ms").is_some(), "{record}");
 }
 
-/// `--mode mc --vtree portfolio` streams through vitri's simplify-only
-/// preprocessing, without the cascade and without Arjun, and an instance that
-/// preprocessing refutes returns before any vtree is built, answered by
-/// preprocessing.
+/// `--mode mc --vtree <spec>` runs the model count's one pipeline, Arjun
+/// included, with its tree built on `<spec>`; an instance that preprocessing
+/// refutes returns before any tree is built, answered by preprocessing; and a
+/// formula of two components counts as the product of theirs.
 #[test]
-fn streaming_mc_runs_the_simplify_only_frontend() {
-    for (cnf, answer, builds_a_vtree, answered_by) in [
-        (TINY, "model count: 48", true, "compile"),
-        ("tests/data/unsat_empty_clause.cnf", "model count: 0", false, "preprocessing"),
+fn mc_on_a_given_vtree_runs_the_one_pipeline() {
+    // Two copies of a 4-variable formula with 9 models.
+    let two = TempCnf::new("two_components", "p cnf 8 6\n1 2 3 0\n-1 -2 0\n-2 -3 4 0\n5 6 7 0\n-5 -6 0\n-6 -7 8 0\n");
+    for (cnf, answer, answered_by) in [
+        (TINY, "model count: 48", "compile"),
+        (two.path(), "model count: 81", "compile"),
+        ("tests/data/unsat_empty_clause.cnf", "model count: 0", "preprocessing"),
     ] {
-        let (out, record) = run_with_record(&["--mode", "mc", "--vtree", "portfolio", cnf]);
+        let (out, record) = run_with_record(&["--mode", "mc", "--vtree", "goatd-primal", cnf]);
         assert!(out.ok(), "{cnf}: {}", out.stderr);
         assert!(out.prints(answer), "{cnf}: {}", out.stdout);
         assert_eq!(record["answered_by"], answered_by, "{cnf}: {record}");
-        assert!(out.stderr.contains("[mc] preprocessing:"), "{cnf}: {}", out.stderr);
-        assert!(record.get("arjun_ms").is_none() && record.get("reduction").is_none(), "{cnf}: {record}");
-        if !builds_a_vtree {
-            assert!(!out.stderr.contains("[vtree]") && !out.stderr.contains("compile: start"), "{cnf}: {}", out.stderr);
+        assert_eq!(record["vtree_spec"], "goatd-primal", "{cnf}: {record}");
+        if answered_by == "compile" {
+            assert!(record.get("arjun_ms").is_some(), "{cnf}: {record}");
+            assert!(out.stderr.contains("[mc] compile:"), "{cnf}: {}", out.stderr);
         }
     }
-}
-
-/// Streaming MC detects the reduced formula's components once, when the root
-/// compile splits it.
-#[test]
-fn streaming_mc_detects_components_once() {
-    // Two copies of a 4-variable formula with 9 models.
-    let two = TempCnf::new("two_components", "p cnf 8 6\n1 2 3 0\n-1 -2 0\n-2 -3 4 0\n5 6 7 0\n-5 -6 0\n-6 -7 8 0\n");
-    let out = run(&["--mode", "mc", "--vtree", "portfolio", two.path()], &[]);
-    assert!(out.prints("model count: 81"), "{}", out.stdout);
-    assert!(out.stderr.contains("[vtree] portfolio\n"), "{}", out.stderr);
-    assert_eq!(out.stderr.matches("[vtree] 2 independent components").count(), 1, "{}", out.stderr);
 }
 
 /// The Arjun phase must not build a FlowCutter vtree on the whole pre-Arjun
@@ -677,7 +668,7 @@ counts! {
     /// Backbone probing forces every variable of this counter circuit.
     all_backbone: [] "tests/data/cnfs/pmc/bmc/cnt06.shuffled.cnf" => "model count: 1", "every variable is a backbone";
     all_backbone_mc: ["--mode", "mc", "--vtree", "portfolio"] "tests/data/cnfs/pmc/bmc/cnt06.shuffled.cnf"
-        => "model count: 1", "every variable is a backbone";
+        => "model count: 1";
 
     // Compile mode through preprocessing, each count by brute force.
     identity_map: ["--preprocess", "none", "--vtree", "portfolio"] "p cnf 3 3\n1 2 -3 0\n-1 3 0\n2 -3 0\n"
