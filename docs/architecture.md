@@ -115,7 +115,7 @@ driver to record.
 | `mod.rs` | `Run`, what every stage reads: the engine, the configuration, the run's deadline, what the run sets for its compiles and where the run names the tree its main compile starts on. `run_isolated`, which a leaf compile that may panic runs under, and `count_streaming`, the component-at-a-time count the model count and the projected weighted count share. |
 | `attempt.rs` | What the plain compile and the model count share around one compile: why it stopped, the compile under panic isolation, and the bisection retry after a first compile that stopped. |
 | `function.rs` | The plain compile: vitri's compile preprocessing, the compile on the vtree paired with it, the bisection retry, and the expansion back to the original variables. |
-| `mc/` | The model count. The cascade: Arjun reduces the formula, the primary compile runs on the reduction, then the fallbacks, support enumeration among them, and Shannon split when they fail. Under an explicit `--vtree`, the primary compile on that tree, with only the fallbacks that build no tree. One recovery orders the cascade and a bundle's compile. |
+| `mc/` | The model count. The cascade: Arjun reduces the formula, the primary compile runs on the reduction, then the fallbacks, and Shannon split when they fail. Under an explicit `--vtree`, the primary compile on that tree alone. One recovery orders the cascade and a bundle's compile. |
 | `wmc.rs` | The weighted count: Arjun's reduction first, then the simplified formula. |
 | `pmc.rs` | The projected count: a first compile, show-variable conditioning when it fails, and a last compile on the time left. |
 | `pwmc.rs` | The projected weighted count, the independent-component decomposition two of its stages share, and the weighted compile it ends in. |
@@ -176,9 +176,6 @@ the failed allocation, and `src/stage/attempt.rs` and
   counts once no later step can change them, and the peak size they save.
 - [Weighted marginal levels][weighted-marginal-levels]: the arithmetic a
   weighted run gets, and how to test a weighted change.
-- [The support-enumeration stage][support-enum-stage]: a fallback of the
-  model count cascade: when it runs and why its count is sound; and the same
-  estimate as the count forecast of the projected enumerations.
 - [Using diagrams from the compiler][library-integration]: a bounded
   compile on one engine, and what this crate adds to the library.
 
@@ -191,5 +188,4 @@ module (src/guide.rs), where a relative link would not resolve. -->
 [marginal-tdd-levels]: https://github.com/Tractables/tididi-cnf/blob/main/docs/marginal-tdd-levels.md
 [paper]: https://arxiv.org/abs/2604.05537
 [stats]: https://github.com/Tractables/tididi-cnf/blob/main/docs/stats.md
-[support-enum-stage]: https://github.com/Tractables/tididi-cnf/blob/main/docs/support-enum-stage.md
 [weighted-marginal-levels]: https://github.com/Tractables/tididi-cnf/blob/main/docs/weighted-marginal-levels.md

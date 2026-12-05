@@ -7,7 +7,7 @@ use tididi::test_helpers::rat;
 use tididi::vtree::VarId;
 
 use super::{
-    AllsatStop, AllsatCtl, Models, WallGrant, WeightedModels, allsat, constrained_show_count,
+    AllsatStop, AllsatCtl, Models, WeightedModels, allsat, constrained_show_count,
     estimate_by_paths, forecast_exceeds_wall, path_seed, split_show, sweep,
 };
 use crate::test_support::dimacs;
@@ -127,104 +127,16 @@ fn an_unconstrained_show_set_leaves_the_estimate_unmeasured() {
     assert_eq!(est.mean(), None);
 }
 
-/// Under a wall callback the wall budget bounds even a single solve, not just
-/// the gap between solves. Without the connected terminator this call
-/// would sit inside one CaDiCaL solve for minutes, whatever budget it was
-/// given.
-#[test]
-fn a_supervised_wall_cuts_a_single_long_solve() {
-    let f = pigeonhole(11);
-    let show: Vec<VarId> = (1..=f.num_vars()).map(VarId).collect();
-    let mut decline = |_models: u64, _elapsed: Duration| -> Option<WallGrant> { None };
-    let mut ctl = AllsatCtl {
-        at_wall: Some(&mut decline),
-        ..Default::default()
-    };
-    let t = std::time::Instant::now();
-    let got = allsat(&f, &split_show(&f, &show), 1_000_000, Duration::from_millis(50), &mut ctl, Models(0));
-    let elapsed = t.elapsed();
-    assert_eq!(got, None);
-    assert_eq!(ctl.bust, Some(AllsatStop::Terminated));
-    assert!(
-        elapsed < Duration::from_secs(10),
-        "a 50ms budget must not run a solve for {elapsed:?}",
-    );
-}
-
-/// The wall callback resumes the same enumeration: a first budget too small
-/// to finish, extended once under a bound the true count stays under, must
-/// reach the identical exact count — the blocking-clause DB and model tally
-/// carry over rather than restarting, and a bound the count respects
-/// changes nothing.
-#[test]
-fn at_wall_resumes_to_the_exact_count() {
-    let f = two_show_formula();
-    let show = [VarId(1), VarId(2)];
-    let calls = std::cell::Cell::new(0u32);
-    let mut resume = |_models: u64, _elapsed: Duration| -> Option<WallGrant> {
-        calls.set(calls.get() + 1);
-        Some(WallGrant {
-            extra: Duration::from_secs(5),
-            // A bound the true count (3) stays under.
-            abort_at_models: 5,
-        })
-    };
-    let mut ctl = AllsatCtl {
-        at_wall: Some(&mut resume),
-        ..Default::default()
-    };
-    // Zero budget ⇒ the callback fires on the very first wall check.
-    let got = allsat(&f, &split_show(&f, &show), 1_000, Duration::from_millis(0), &mut ctl, Models(0));
-    assert_eq!(got, Some(BigUint::from(3u32)));
-    assert_eq!(ctl.models, 3);
-    assert_eq!(ctl.bust, None);
-    assert_eq!(calls.get(), 1, "one extension is enough to finish");
-}
-
-/// A callback that declines busts, and the reported reason is the wall (not
+/// An enumeration out of wall busts, and the reported reason is the wall (not
 /// the model cap).
 #[test]
-fn at_wall_decline_busts_with_the_wall_reason() {
+fn a_spent_wall_busts_with_the_wall_reason() {
     let f = two_show_formula();
     let show = [VarId(1), VarId(2)];
-    let mut decline = |_models: u64, _elapsed: Duration| -> Option<WallGrant> { None };
-    let mut ctl = AllsatCtl {
-        at_wall: Some(&mut decline),
-        ..Default::default()
-    };
+    let mut ctl = AllsatCtl::default();
     let got = allsat(&f, &split_show(&f, &show), 1_000, Duration::from_millis(0), &mut ctl, Models(0));
     assert_eq!(got, None);
     assert_eq!(ctl.bust, Some(AllsatStop::Wall));
-}
-
-/// A bounded grant is abandoned the moment the enumeration passes its bound:
-/// `two_show_formula` has 3 feasible projections, so a grant bounded at 2 must
-/// stop at 3 with the ceiling reason and the partial tally, rather than run
-/// to completion or report the model cap.
-#[test]
-fn a_tally_past_the_ceiling_aborts_the_granted_window() {
-    let f = two_show_formula();
-    let show = [VarId(1), VarId(2)];
-    let mut resume = |_models: u64, _elapsed: Duration| -> Option<WallGrant> {
-        Some(WallGrant {
-            extra: Duration::from_secs(5),
-            // A ceiling the true count (3) exceeds.
-            abort_at_models: 2,
-        })
-    };
-    let mut ctl = AllsatCtl {
-        at_wall: Some(&mut resume),
-        ..Default::default()
-    };
-    // Zero opening budget ⇒ the grant is in force from the first model, and
-    // the model cap (1000) is far away, so only the ceiling can trip.
-    let got = allsat(&f, &split_show(&f, &show), 1_000, Duration::from_millis(0), &mut ctl, Models(0));
-    assert_eq!(got, None);
-    assert_eq!(ctl.bust, Some(AllsatStop::TallyCeiling));
-    assert_eq!(
-        ctl.models, 3,
-        "stops one past the bound, tally is a lower bound"
-    );
 }
 
 /// The model cap reports its own reason, and the partial tally is a lower
@@ -235,11 +147,7 @@ fn a_tally_past_the_ceiling_aborts_the_granted_window() {
 fn model_cap_bust_reports_the_cap_and_a_partial_tally() {
     let f = two_show_formula();
     let show = [VarId(1), VarId(2)];
-    let mut decline = |_models: u64, _elapsed: Duration| -> Option<WallGrant> { None };
-    let mut ctl = AllsatCtl {
-        at_wall: Some(&mut decline),
-        ..Default::default()
-    };
+    let mut ctl = AllsatCtl::default();
     let got = allsat(&f, &split_show(&f, &show), 1, Duration::from_secs(5), &mut ctl, Models(0));
     assert_eq!(got, None);
     assert_eq!(ctl.bust, Some(AllsatStop::ModelCap));

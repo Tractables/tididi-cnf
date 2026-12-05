@@ -1,7 +1,6 @@
 //! The model count, on its two routes: the cascade from Arjun's reduction
-//! to a count, and the compile of a vitri bundle on its vtree. Before the
-//! cascade, `enumerate_first` tries to count the input by enumerating its
-//! models. Under `--vtree` the cascade builds its one tree on that
+//! to a count, and the compile of a vitri bundle on its vtree. Under
+//! `--vtree` the cascade builds its one tree on that
 //! construction, and of what follows a compile that gives up on it only the
 //! stages that build no tree run.
 //!
@@ -11,8 +10,7 @@
 //! `run_mc_bundle` is the bundle's entry. The pieces they compose are
 //! `attempt` (what a compile attempt is built from and how it compiles),
 //! `windows` (what each fallback may spend), `cascade` (the first compile
-//! and the table of fallbacks behind it), `support_enum` (the
-//! fallback that enumerates Arjun's independent support) and `recovery` (the
+//! and the table of fallbacks behind it) and `recovery` (the
 //! one order every route counts in: the first compile, the fallbacks, Shannon
 //! split). Its stderr lines carry the `[mc]` tag and the stage's record token,
 //! and the record's `cascade_ms` is the wall from the first compile to the
@@ -34,9 +32,7 @@ use recovery::{Recovered, Route, count_with_recovery};
 
 mod attempt;
 mod cascade;
-mod enumerate_first;
 mod recovery;
-mod support_enum;
 mod windows;
 
 /// What [`count_mc`] produced — a count and the diagnostics that describe how
@@ -207,27 +203,11 @@ fn reduction(outcome: Option<&vitri::bundle::StageOutcome>) -> Option<Reduction>
     }
 }
 
-/// The cascade's driver entry: count by enumeration, or else through
-/// [`count_mc`], and hand back what answered.
+/// The cascade's driver entry: count through [`count_mc`] and hand back
+/// what answered.
 /// The compile clock starts here, so `compile_ms` leaves out the
 /// preprocessing and Arjun that [`count_mc`] runs first.
 pub(crate) fn run_mc_count(run: &Run<'_>, formula: &CnfFormula) -> Result<McAnswer, crate::Error> {
-    let started = std::time::Instant::now();
-    if let Some(count) = enumerate_first::enumerate_first(run, formula) {
-        return Ok(McAnswer {
-            count,
-            peak_pairs: 0,
-            preprocessing: PreprocessReport::default(),
-            compile_ms: started.elapsed().as_millis(),
-            vtrees: None,
-            attribution: Attribution {
-                answered_by: AnsweredBy::Enumeration,
-                reduction: None,
-                arjun_ms: None,
-                cascade_ms: None,
-            },
-        });
-    }
     eprintln!("[mc] preprocessing: start");
     let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
     // The stage that gave up has already said so on stderr, and there is no
@@ -260,17 +240,14 @@ pub(crate) fn run_mc_count(run: &Run<'_>, formula: &CnfFormula) -> Result<McAnsw
 /// the tree the first compile started on, when that compile answered; the
 /// hypergraph bisection for the two retries that build their tree on it; the
 /// portfolio's last winner for the two that build theirs on the portfolio.
-/// `None` when the answer came from no one tree: preprocessing, support
-/// enumeration, or Shannon split's cofactors.
+/// `None` when the answer came from no one tree: preprocessing or Shannon
+/// split's cofactors.
 fn answered_vtree(run: &Run<'_>, answered_by: AnsweredBy, first: Option<String>) -> Option<String> {
     match answered_by {
         AnsweredBy::Compile => first,
         AnsweredBy::BisectRetry | AnsweredBy::NoSbvaRetry => Some(RETRY_VTREE_SPEC.to_owned()),
         AnsweredBy::UnreducedRetry | AnsweredBy::MonotoneReduction => run.config.portfolio_history.last_winner().map(|tree| tree.spec),
-        AnsweredBy::Preprocessing
-        | AnsweredBy::Enumeration
-        | AnsweredBy::SupportEnumeration
-        | AnsweredBy::ShannonSplit => None,
+        AnsweredBy::Preprocessing | AnsweredBy::ShannonSplit => None,
     }
 }
 

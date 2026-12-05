@@ -11,10 +11,9 @@
 //!   only the feasible assignments, one blocking clause each, so it reaches
 //!   large constrained sets whose feasible count is small;
 //! - the path estimator ([`estimate_by_paths`], drawing one [`random_path`]
-//!   at a time) estimates that feasible count, so the
-//!   support-enum stage can decide whether to enumerate and an enumeration
-//!   under [`AllsatCtl::forecast`] can stop once the count it is heading for
-//!   cannot fit its wall;
+//!   at a time) estimates that feasible count, so an enumeration under
+//!   [`AllsatCtl::forecast`] can stop once the count it is heading for cannot
+//!   fit its wall;
 //! - the feasibility probe ([`feasible_fraction_estimate`]) samples random
 //!   assignments, so PMC can skip enumerating a near-full projection.
 //!
@@ -236,63 +235,25 @@ fn sweep<T: Tally>(
 pub(crate) enum AllsatStop {
     /// The wall budget was already spent when a solve was about to start.
     Wall,
-    /// CaDiCaL returned unknown — under a wall callback that is the connected
-    /// terminator cutting a solve that was still running at the deadline.
+    /// CaDiCaL returned unknown.
     Terminated,
     /// More feasible projections than `model_budget`.
     ModelCap,
-    /// The tally passed the bound a [`WallGrant`] was made on, so the
-    /// estimate that justified granting the wall is disproved by the
-    /// enumeration itself. Distinct from `ModelCap`: the cap is a standing
-    /// ceiling, this is a caller's own premise failing mid-run.
-    TallyCeiling,
     /// The count forecast taken at [`AllsatCtl::forecast`] estimated this
     /// many feasible projections, more than [`FORECAST_MARGIN`] times the
     /// wall left holds at the rate the enumeration has run so far.
     Forecast(f64),
 }
 
-/// What a caller grants when an enumeration reaches its wall — more time,
-/// plus the terms it was granted on.
-///
-/// Carrying the terms with the grant is what keeps them honest: a caller that
-/// admitted the enumeration on a bound states, in the same breath, the tally
-/// that would disprove that bound — so there is no second channel, and no way
-/// to extend the wall while forgetting the terms.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WallGrant {
-    /// Extra wall, measured from now.
-    pub(crate) extra: Duration,
-    /// Tally past which this grant's own justification no longer holds: once
-    /// the running model count exceeds it, the enumeration stops with
-    /// [`AllsatStop::TallyCeiling`].
-    pub(crate) abort_at_models: u64,
-}
-
 /// Caller control and observation for a single projected-AllSAT enumeration.
 ///
-/// `AllsatCtl::default()` is the plain enumerator: no callback, so the wall is
-/// checked only between solves, and no forecast. The PMC and PWMC
-/// enumerate-show stages run it with one addition, the count
-/// [`forecast`](Self::forecast) at [`FORECAST_AT`]; the model count's
-/// support-enum stage supervises through [`at_wall`](Self::at_wall) and its
-/// own grant terms instead.
+/// `AllsatCtl::default()` is the plain enumerator: the wall is checked only
+/// between solves, because cutting a solve it would have finished turns a
+/// complete count into a fall-through, and there is no forecast. The PMC and
+/// PWMC enumerate-show stages run it with one addition, the count
+/// [`forecast`](Self::forecast) at [`FORECAST_AT`].
 #[derive(Default)]
-pub(crate) struct AllsatCtl<'a> {
-    /// Consulted when the wall budget runs out (between solves, or when a
-    /// solve is cut by the terminator). `Some(grant)` resumes the same
-    /// solver — blocking-clause DB, learned clauses and model tally all
-    /// intact — for `grant.extra` more wall, under `grant.abort_at_models`;
-    /// `None` busts. Absent ⇒ always bust.
-    ///
-    /// A caller that supplies it, the model count's support-enum stage, is
-    /// supervising the enumeration and gets a wall-clock terminator with it,
-    /// which bounds each single solve, not just the gap between solves: an
-    /// enumeration that is going to bust must never burn wall the recovery
-    /// cascade is owed. PMC/PWMC supply none: they check only between
-    /// solves, because cutting a solve they would have finished turns a
-    /// complete count into a fall-through.
-    pub(crate) at_wall: Option<&'a mut dyn FnMut(u64, Duration) -> Option<WallGrant>>,
+pub(crate) struct AllsatCtl {
     /// Which cap actually tripped, set on every `None` return that is a
     /// bust. Left as the caller set it when [`allsat`] returns `None` because
     /// the SAT solver could not be created.
@@ -315,7 +276,7 @@ pub(crate) struct AllsatCtl<'a> {
     pub(crate) forecast: Option<Duration>,
 }
 
-impl AllsatCtl<'_> {
+impl AllsatCtl {
     /// The plain enumerator, asking for the count forecast at [`FORECAST_AT`]
     /// when `forecast` is set.
     pub(crate) fn with_forecast(forecast: bool) -> Self {
@@ -323,14 +284,12 @@ impl AllsatCtl<'_> {
     }
 
     /// Why the enumeration under this control gave no count, in the words the
-    /// stage lines print. A [`AllsatStop::TallyCeiling`] caller states its own
-    /// ceiling alongside.
+    /// stage lines print.
     pub(crate) fn stop_reason(&self) -> &'static str {
         match self.bust {
             Some(AllsatStop::Wall) => "wall budget spent between solves",
             Some(AllsatStop::Terminated) => "wall budget cut a solve in flight",
             Some(AllsatStop::ModelCap) => "model cap",
-            Some(AllsatStop::TallyCeiling) => "gate ceiling exceeded",
             Some(AllsatStop::Forecast(_)) => {
                 "the estimated count is out of the wall's reach at the current rate"
             }
@@ -348,7 +307,7 @@ impl AllsatCtl<'_> {
             Some(AllsatStop::Wall | AllsatStop::Terminated) | None => {
                 eprintln!("{tag}: no count: {} ({elapsed_ms}ms)", self.stop_reason());
             }
-            Some(AllsatStop::ModelCap | AllsatStop::TallyCeiling) => eprintln!(
+            Some(AllsatStop::ModelCap) => eprintln!(
                 "{tag}: no count: {} ({} projections tallied, {elapsed_ms}ms)",
                 self.stop_reason(),
                 self.models,
@@ -432,56 +391,31 @@ fn allsat<T: Tally>(
     split: &ShowSplit,
     model_budget: u64,
     time_budget: Duration,
-    ctl: &mut AllsatCtl<'_>,
+    ctl: &mut AllsatCtl,
     mut tally: T,
 ) -> Option<T::Value> {
     let ShowSplit { constrained, free } = split;
 
     let start = Instant::now();
-    // Clones share the movable deadline; each solve hands one to a scoped
-    // `Bounded` guard, which disconnects before returning.
-    let term = vitri::sat::WallClockTerminator::new(time_budget);
     let mut solver = load_solver(formula, constrained)?;
-    // Under a wall callback, the terminator bounds each individual CaDiCaL
-    // call so a single long solve cannot overrun the budget.
-    let supervised = ctl.at_wall.is_some();
     let mut count: u64 = 0;
-    // `at_wall` can push the budget out (and with it the terminator's
-    // deadline) to resume this enumeration with its learned and blocking
-    // clauses intact.
-    let mut window = Window { budget: time_budget, deadline: term.deadline_handle(), abort_at: None };
     let mut forecast_at = ctl.forecast;
     loop {
-        if start.elapsed() > window.budget && !window.at_wall(ctl, count, start.elapsed()) {
+        if start.elapsed() > time_budget {
             return bust(ctl, AllsatStop::Wall, count);
         }
         // The count forecast, once, between solves (see `AllsatCtl::forecast`).
         if forecast_at.is_some_and(|at| count > 0 && start.elapsed() >= at) {
             forecast_at = None;
-            if let Some(estimate) = forecast(formula, constrained, count, start, window.budget) {
+            if let Some(estimate) = forecast(formula, constrained, count, start, time_budget) {
                 return bust(ctl, AllsatStop::Forecast(estimate), count);
             }
         }
-        let status = if supervised {
-            Bounded::new(&mut solver, term.clone()).solve()
-        } else {
-            solver.solve()
-        };
-        match status {
+        match solver.solve() {
             Status::Unsatisfiable => break,
-            Status::Unknown => {
-                if !window.at_wall(ctl, count, start.elapsed()) {
-                    return bust(ctl, AllsatStop::Terminated, count);
-                }
-            }
+            Status::Unknown => return bust(ctl, AllsatStop::Terminated, count),
             Status::Satisfiable => {
                 count += 1;
-                // Tally ceiling is checked before the standing cap so the more
-                // specific reason wins when both would trip: a tally past the
-                // granted window's bound refutes the estimate the grant rested on.
-                if window.abort_at.is_some_and(|limit| count > limit) {
-                    return bust(ctl, AllsatStop::TallyCeiling, count);
-                }
                 if count > model_budget {
                     return bust(ctl, AllsatStop::ModelCap, count);
                 }
@@ -512,8 +446,8 @@ fn allsat<T: Tally>(
 /// One at a time so the cut-off costs at most one extra path: an instance
 /// whose paths outrun their wall gets out after `max_cut` of them instead of
 /// paying for all. Every path loads a fresh solver and gets its own
-/// [`path_seed`], so the draw is reproducible. The one path-drawing loop: the
-/// support-enum stage's estimate and the [`AllsatCtl::forecast`] both use it.
+/// [`path_seed`], so the draw is reproducible. [`AllsatCtl::forecast`] uses
+/// it.
 pub(crate) fn estimate_by_paths(
     formula: &CnfFormula,
     show_vars: &[VarId],
@@ -636,8 +570,7 @@ enum Path {
 /// uses. A path cut mid-solve is [`Path::Cut`] rather than a low weight,
 /// because a partial path witnesses nothing: its partial product covers only
 /// the solved prefix, so it would pull the mean further below the true count,
-/// which this estimator already under-reads (see `TALLY_CEILING` in
-/// `stage::mc::support_enum`). `seed` starts the path's coin flips, so the
+/// which this estimator already under-reads. `seed` starts the path's coin flips, so the
 /// path is reproducible.
 fn random_path(solver: &mut CaDiCal, constrained: &[i32], wall: Duration, seed: u64) -> Path {
     let mut state: u64 = seed | 1;
@@ -685,38 +618,9 @@ fn random_path(solver: &mut CaDiCal, constrained: &[i32], wall: Duration, seed: 
     Path::Weight(weight)
 }
 
-/// The wall window an [`allsat`] enumeration runs in: its budget from the
-/// start, the terminator deadline behind it, and the tally ceiling of the grant
-/// that opened it.
-struct Window {
-    budget: Duration,
-    deadline: vitri::sat::DeadlineHandle,
-    abort_at: Option<u64>,
-}
-
-impl Window {
-    /// Ask the caller whether to keep going past the wall budget. `true` ⇒ the
-    /// budget (and the terminator deadline behind it) has been pushed out and
-    /// the loop resumes; `false` ⇒ bust. Absent callback ⇒ always bust.
-    fn at_wall(&mut self, ctl: &mut AllsatCtl<'_>, count: u64, elapsed: Duration) -> bool {
-        let Some(cb) = ctl.at_wall.as_mut() else {
-            return false;
-        };
-        let Some(grant) = cb(count, elapsed) else {
-            return false;
-        };
-        self.budget = elapsed + grant.extra;
-        self.deadline.set(Instant::now() + grant.extra);
-        // The bound travels with the grant: the terms in force are always the
-        // terms of the window actually running.
-        self.abort_at = Some(grant.abort_at_models);
-        true
-    }
-}
-
 /// Record why an [`allsat`] enumeration stopped and how far it got, and
 /// return its `None`.
-fn bust<V>(ctl: &mut AllsatCtl<'_>, reason: AllsatStop, models: u64) -> Option<V> {
+fn bust<V>(ctl: &mut AllsatCtl, reason: AllsatStop, models: u64) -> Option<V> {
     ctl.bust = Some(reason);
     ctl.models = models;
     None
@@ -822,7 +726,7 @@ pub(crate) fn allsat_share_ms(time_limit_ms: Option<u64>, share: f64) -> u64 {
 /// Counts the show set by enumeration: a 2^K sweep first, then, when the sweep
 /// declines and the constrained show set has at most [`MAX_ENUM_SHOW`]
 /// variables, a projected AllSAT enumeration of the feasible projections.
-/// PMC, PWMC and the Arjun-reduced support enumeration each pass their own
+/// PMC and PWMC each pass their own
 /// `tally`, [`Models`] or [`WeightedModels`], and their own `ctl`,
 /// which controls the AllSAT run and afterwards reports how it ended. AllSAT
 /// runs at most once, so `ctl` describes that run, and is untouched when it did
@@ -835,7 +739,7 @@ pub(crate) fn show_enum_fastpath<T: Tally + Clone>(
     show: &ShowSet,
     tally: T,
     limits: EnumLimits,
-    ctl: &mut AllsatCtl<'_>,
+    ctl: &mut AllsatCtl,
 ) -> Option<(T::Value, &'static str, u128)> {
     let EnumLimits { allsat_wall_ms, model_budget_override, skip_near_full, deadline } = limits;
     if crate::budget::deadline_passed(deadline) {

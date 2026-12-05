@@ -19,7 +19,7 @@ use tididi::vtree::VarId;
 use vitri::bundle::PreprocessBundle;
 use vitri::cnf::CnfFormula;
 
-use crate::problem::{Domain, Problem, ShowSet, problem_show};
+use crate::problem::{Domain, Problem, problem_show};
 
 /// The plain-MC Arjun result the model count's stages consume. Every field
 /// is in `formula`'s reduced variable space.
@@ -27,7 +27,6 @@ use crate::problem::{Domain, Problem, ShowSet, problem_show};
 pub(crate) struct ArjunReduction {
     pub(crate) formula: CnfFormula,
     pub(crate) lift_pow2: u32,
-    pub(crate) support: ShowSet,
 }
 
 /// What one preprocessing call left of a problem: a refutation, or the
@@ -120,11 +119,8 @@ pub(crate) fn arjun_reduction(bundle: PreprocessBundle) -> Option<ArjunReduction
         independent_support_reduced,
         ..
     } = bundle;
-    Some(ArjunReduction {
-        formula: reduced,
-        lift_pow2: count_lift.arjun_pow2,
-        support: problem_show(&independent_support_reduced?),
-    })
+    independent_support_reduced?;
+    Some(ArjunReduction { formula: reduced, lift_pow2: count_lift.arjun_pow2 })
 }
 
 /// Whether the compile result fixes every original variable to a constant.

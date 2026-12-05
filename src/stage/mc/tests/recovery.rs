@@ -47,9 +47,9 @@ fn recovery_names_the_fallback_that_answers() {
     let config = fixtures::minimal_config();
     let f = dimacs(2, &[&[1, 2]]);
     let first = || -> Result<Counted, Stopped> { panic!("the first compile fails") };
-    let fallbacks = |_: &Stopped| Some(((BigUint::from(3u32), 0usize), AnsweredBy::SupportEnumeration));
+    let fallbacks = |_: &Stopped| Some(((BigUint::from(3u32), 0usize), AnsweredBy::UnreducedRetry));
     let got = count_with_recovery(&fixtures::run(eng, &config), &f, first, Some(&fallbacks), &Route::ALL, no_cofactor).unwrap();
-    assert_eq!((got.count, got.answered_by), (BigUint::from(3u32), AnsweredBy::SupportEnumeration));
+    assert_eq!((got.count, got.answered_by), (BigUint::from(3u32), AnsweredBy::UnreducedRetry));
 }
 
 /// The fallbacks are told why the first compile failed, and a first compile

@@ -6,8 +6,8 @@
 //! ([`count_without_reduction`]). When it fails, [`count_with_recovery`] runs
 //! the rows of [`KEPT`] or [`NOT_KEPT`] in order, the first that answers ends
 //! the count, and Shannon split follows when none does; on a tree the
-//! caller gave (`--vtree`) only the rows that build no tree run
-//! ([`Fallback::builds_tree`]), and no split. A row is a
+//! caller gave (`--vtree`) no row runs, since each builds a tree of its own,
+//! and no split. A row is a
 //! [`Fallback`]: [`Fallback::runs`] says when it is skipped,
 //! [`Fallback::window`] what it may spend (the arithmetic is in `windows`),
 //! and [`Fallback::count`] what it does. Every row that answers folds its own
@@ -30,7 +30,6 @@ use crate::vtree::VtreeBuild;
 use super::windows::bisect_retry_deadline;
 use super::attempt::{attempt_from_vitri_build, attempt_on, count_attempt, count_reduced};
 use super::recovery::{Counted, Recovered, Route, count_with_recovery};
-use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
 
 /// A fallback behind the first compile: one row of [`KEPT`] or [`NOT_KEPT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,10 +53,6 @@ enum Fallback {
     /// change Arjun's output and the tree enough to decide whether the
     /// compile fits; the route without both is the other draw.
     NoSbvaRetry,
-    /// Support enumeration over the independent support of the kept
-    /// reduction. Under [`ProbeMode::Resume`], only behind an enumeration
-    /// that deferred.
-    SupportEnum(ProbeMode),
     /// The formula the kept reduction came from, compiled as it is on the
     /// portfolio's tree. Arjun's reduction can make the diagram grow until it
     /// runs out of memory while the unreduced formula compiles cheaply, and
@@ -74,16 +69,8 @@ enum Fallback {
     MonotoneReduction,
 }
 
-/// The fallbacks behind the first compile of Arjun's kept reduction. The
-/// enumeration is listed twice: a probe that has disproved its estimate
-/// defers it behind the unreduced retry, and it resumes on what that leaves.
-const KEPT: [Fallback; 5] = [
-    Fallback::BisectRetry,
-    Fallback::NoSbvaRetry,
-    Fallback::SupportEnum(ProbeMode::DeferWhenDisproved),
-    Fallback::UnreducedRetry,
-    Fallback::SupportEnum(ProbeMode::Resume),
-];
+/// The fallbacks behind the first compile of Arjun's kept reduction.
+const KEPT: [Fallback; 3] = [Fallback::BisectRetry, Fallback::NoSbvaRetry, Fallback::UnreducedRetry];
 
 /// The fallbacks behind the first compile when there is no reduction to keep.
 const NOT_KEPT: [Fallback; 2] = [Fallback::BisectRetry, Fallback::MonotoneReduction];
@@ -125,8 +112,6 @@ struct Cascade<'a, 's> {
     session: Option<&'a FrontendSession<'s>>,
     /// Whether Arjun skipped `formula` as monotone.
     monotone: bool,
-    /// How an enumeration that did not count ended.
-    enumerated: Option<EnumOutcome>,
 }
 
 impl<'a, 's> Cascade<'a, 's> {
@@ -141,7 +126,6 @@ impl<'a, 's> Cascade<'a, 's> {
             no_sbva: None,
             session: None,
             monotone: false,
-            enumerated: None,
         }
     }
 
@@ -171,14 +155,12 @@ impl Fallback {
     /// a reader chasing a lost instance needs says so on stderr.
     fn runs(self, cx: &Cascade<'_, '_>) -> bool {
         // On a tree the caller gave, no row builds another.
-        if cx.run.config.explicit_vtree() && self.builds_tree() {
+        if cx.run.config.explicit_vtree() {
             return false;
         }
         match self {
             Fallback::BisectRetry => cx.stopped.is_some(),
             Fallback::NoSbvaRetry => cx.no_sbva.is_some(),
-            Fallback::SupportEnum(ProbeMode::Resume) => cx.enumerated == Some(EnumOutcome::Deferred),
-            Fallback::SupportEnum(_) => cx.kept.is_some(),
             Fallback::UnreducedRetry => cx.kept.is_some_and(|ar| {
                 let same = the_same_formula(&ar.formula, cx.formula);
                 if same {
@@ -230,33 +212,15 @@ impl Fallback {
                 Some(counted)
             }
             Fallback::NoSbvaRetry => no_sbva_retry_without_dve(&run, cx.no_sbva?, window, now),
-            Fallback::SupportEnum(mode) => {
-                let ar = cx.kept?;
-                let work = &run.config.vtree_time;
-                match support_enum_stage(&ar.formula, &ar.support, ar.lift_pow2, run.deadline, work, mode) {
-                    EnumOutcome::Counted(count) => Some((count, 0)),
-                    ended => {
-                        cx.enumerated = Some(ended);
-                        None
-                    }
-                }
-            }
             Fallback::UnreducedRetry => unreduced_retry(cx, window),
             Fallback::MonotoneReduction => monotone_reduction(cx, window),
         }
-    }
-
-    /// Whether the row compiles on a tree of its own: every row but the
-    /// enumeration, which compiles nothing.
-    fn builds_tree(self) -> bool {
-        !matches!(self, Fallback::SupportEnum(_))
     }
 
     fn answered_by(self) -> AnsweredBy {
         match self {
             Fallback::BisectRetry => AnsweredBy::BisectRetry,
             Fallback::NoSbvaRetry => AnsweredBy::NoSbvaRetry,
-            Fallback::SupportEnum(_) => AnsweredBy::SupportEnumeration,
             Fallback::UnreducedRetry => AnsweredBy::UnreducedRetry,
             Fallback::MonotoneReduction => AnsweredBy::MonotoneReduction,
         }

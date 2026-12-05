@@ -225,11 +225,10 @@ names the one that answered ([`stats.md`](stats.md)).
   derives from the time limit, and the reduction, when smaller, is compiled
   up to the run's deadline.
 - **Later stages.** Behind a failed compile of Arjun's reduction, `mc`
-  tries the bisection retry, the no-SBVA retry, support enumeration and the
-  unreduced retry ([the support-enumeration stage](support-enum-stage.md)
-  says how they are ordered); behind a failed compile of a formula with no
-  reduction, the bisection retry and the monotone reduction. Then it splits
-  the formula on a variable.
+  tries the bisection retry, the no-SBVA retry and the unreduced retry, in
+  that order; behind a failed compile of a formula with no reduction, the
+  bisection retry and the monotone reduction. Then it splits the formula on
+  a variable.
 - **Simplified-formula fallback in `wmc`.** `run_wmc_count` (`src/stage/wmc.rs`)
   spends up to `ARJUN_SHARE` (a quarter) of the remaining time reducing the
   original formula with Arjun and compiling that reduction (`count_reduced`),

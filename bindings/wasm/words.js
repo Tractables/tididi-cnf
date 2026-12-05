@@ -22,7 +22,6 @@ export const MODE_NAMES = {
 export const ANSWERED_BY = {
   compile: "the compile",
   preprocessing: "preprocessing, with nothing left to compile",
-  "support-enumeration": "enumerating the reduced formula's independent support",
   "no-sbva-retry": "a compile reduced again without SBVA",
   "unreduced-retry": "a compile of the formula Arjun was given",
   "monotone-reduction": "a compile of the reduction Arjun skipped on a monotone formula",
