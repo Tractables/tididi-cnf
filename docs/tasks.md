@@ -134,8 +134,7 @@ With `--vtree <spec>`, the run compiles on that construction instead, and a
 `compile` that gives up on it has no retry. Under `mc` the formula is
 preprocessed and reduced by Arjun as without the flag, the vtree for what is
 left is built on `<spec>`, and no stage builds or picks another tree: when
-the compile on it gives up, only the stages that compile nothing, the
-enumerations, may still answer. `wmc` has the
+the compile on it gives up, the run has no answer. `wmc` has the
 cascade only and refuses the flag. A run on a vitri bundle compiles on the
 bundle's vtree the same way, with no retry and no cascade.
 `tididi --help` lists every spec and its parameters, and
