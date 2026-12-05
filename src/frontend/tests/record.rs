@@ -1,5 +1,5 @@
 use super::*;
-use crate::problem::{Unweighted, Weighted};
+use crate::problem::{ShowSet, Unweighted, Weighted};
 use crate::test_support::{self as fixtures, dimacs};
 use tididi::test_helpers::rat;
 
