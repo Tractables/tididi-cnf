@@ -295,7 +295,8 @@ impl Released {
 /// next compile does not meet them as a refused mapping. Every
 /// compile that follows a failed one on
 /// the same engine runs this first: the model count's fallbacks and Shannon
-/// split, and the plain compile's retry on a second vtree.
+/// split, and the plain compile's retry on a second vtree. So does every
+/// fallback row that follows one that did not answer, compile or not.
 pub(crate) fn release_failed_compile(eng: &Engine) -> Released {
     let before = crate::mem::HeapStats::read();
     eng.clear_scratch();

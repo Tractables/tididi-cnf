@@ -133,7 +133,10 @@ impl<'a, 's> Cascade<'a, 's> {
     }
 
     /// The rows of `table` in order, each that runs inside its window; the
-    /// first that answers ends the cascade.
+    /// first that answers ends the cascade. A row that does not answer gives
+    /// back what its compile left behind before the next row starts, since
+    /// the next may be a SAT stage whose C++ heap cannot meet a refused
+    /// mapping the way the compile does.
     fn run(mut self, table: &[Fallback]) -> Option<(Counted, AnsweredBy)> {
         for &row in table {
             if !row.runs(&self) {
@@ -144,6 +147,7 @@ impl<'a, 's> Cascade<'a, 's> {
             if let Some(counted) = row.count(&mut self, window, now) {
                 return Some((counted, row.answered_by()));
             }
+            release_failed_compile(self.run.eng);
         }
         None
     }
@@ -431,7 +435,6 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
     let counted = count_reduced(&run, reduced, vtree, arjun_pow2, Some(stage_deadline));
     if let Err(stopped) = &counted {
         eprintln!("[mc] monotone-reduction: the compile of the reduction gave up: {stopped}");
-        release_failed_compile(run.eng);
     }
     counted.ok()
 }
