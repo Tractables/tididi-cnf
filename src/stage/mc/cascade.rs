@@ -347,8 +347,6 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Win
          {window} before the fallbacks after it and Shannon split",
         RETRY_VTREE_SPEC,
     );
-    let derived = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms);
-    let arjun_budget = window.reserve.map_or(derived, |reserve| derived.min(reserve / 2));
     let input = route.input;
     let counted = crate::frontend::with_mc_frontend_adjusted(
         input,
@@ -362,7 +360,6 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Win
                 config.simplify.detect_gates = false;
             }
             config.arjun.sbva = vitri::preprocess::ArjunSbva::Off;
-            config.arjun_budget = vitri::config::ArjunBudget::Exact(arjun_budget);
             config.vtree_spec = RETRY_VTREE_SPEC.to_owned();
         },
         |attempt, _| {
@@ -418,10 +415,7 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
         "[mc] monotone-reduction: Arjun skipped the monotone formula — reducing it and compiling \
          the reduction {window} before Shannon split",
     );
-    // Arjun gets at most half the window, so the reduction cannot take the
-    // compile's share.
-    let derived = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms);
-    let arjun_budget = window.reserve.map_or(derived, |reserve| derived.min(reserve / 2));
+    let arjun_budget = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms);
     // vitri's retry needs a deadline; in a run with none, Arjun's budget
     // bounds the retry and the compile after it is unbounded.
     let retry_deadline = window.until.unwrap_or_else(|| Instant::now() + arjun_budget);
