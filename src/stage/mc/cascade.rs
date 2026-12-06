@@ -27,7 +27,7 @@ use crate::stage::attempt::{Stopped, retry_on_bisection};
 use crate::stage::{PORTFOLIO_VTREE_SPEC, RETRY_VTREE_SPEC, Run};
 use crate::vtree::VtreeBuild;
 
-use super::windows::{bisect_retry_deadline, stage_deadline};
+use super::windows::bisect_retry_deadline;
 use super::attempt::{attempt_from_vitri_build, attempt_on, count_attempt, count_reduced};
 use super::recovery::{Counted, Recovered, Route, count_with_recovery};
 use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
@@ -89,11 +89,21 @@ const KEPT: [Fallback; 5] = [
 const NOT_KEPT: [Fallback; 1] = [Fallback::MonotoneReduction];
 
 /// What a row may spend: it stops at `until` and announces `reserve`, the
-/// time from its start to `until`.
+/// time from its start to `until`; both are `None` in a run with no limit.
 #[derive(Clone, Copy)]
 struct Window {
-    until: Instant,
-    reserve: Duration,
+    until: Option<Instant>,
+    reserve: Option<Duration>,
+}
+
+impl std::fmt::Display for Window {
+    /// The window as a stage's stderr line announces it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.reserve {
+            Some(reserve) => write!(f, "for up to {}s", reserve.as_secs()),
+            None => f.write_str("with no time limit"),
+        }
+    }
 }
 
 /// What the rows of one cascade read, and what a row leaves the rows after
@@ -195,9 +205,12 @@ impl Fallback {
                 let unreduced_follows = cx.kept.is_some_and(|ar| !the_same_formula(&ar.formula, cx.formula));
                 bisect_retry_deadline(cx.run.config.time_limit_ms, program, unreduced_follows, now)
             }
-            _ => stage_deadline(program, now),
+            _ => program,
         };
-        (now < until).then(|| Window { until, reserve: until.saturating_duration_since(now) })
+        if until.is_some_and(|until| until <= now) {
+            return None;
+        }
+        Some(Window { until, reserve: until.map(|until| until.saturating_duration_since(now)) })
     }
 
     /// Run the row inside `window`, opened at `now`: the count, in the space
@@ -208,10 +221,9 @@ impl Fallback {
             Fallback::BisectRetry => {
                 let (ar, first) = (cx.kept?, cx.stopped?);
                 let built =
-                    retry_on_bisection(&run, &ar.formula, cx.pick, first, run.deadline, Some(window.until), "[mc]")
-                        .ok()?;
+                    retry_on_bisection(&run, &ar.formula, cx.pick, first, run.deadline, window.until, "[mc]").ok()?;
                 let attempt = attempt_from_vitri_build(ar.formula.clone(), built, ar.lift_pow2);
-                let counted = count_attempt(&run, attempt, Some(window.until)).ok()?;
+                let counted = count_attempt(&run, attempt, window.until).ok()?;
                 eprintln!("[mc] bisect-retry: counted in {}ms", now.elapsed().as_millis());
                 Some(counted)
             }
@@ -332,16 +344,16 @@ pub(super) struct NoSbvaRoute<'a> {
 fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Window, now: Instant) -> Option<Counted> {
     eprintln!(
         "[mc] no-sbva-retry: re-reducing the input without DVE or SBVA and recompiling on {} \
-         for up to {}s before the fallbacks after it and Shannon split",
+         {window} before the fallbacks after it and Shannon split",
         RETRY_VTREE_SPEC,
-        window.reserve.as_secs(),
     );
-    let arjun_budget = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms).min(window.reserve / 2);
+    let derived = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms);
+    let arjun_budget = window.reserve.map_or(derived, |reserve| derived.min(reserve / 2));
     let input = route.input;
     let counted = crate::frontend::with_mc_frontend_adjusted(
         input,
         run.config,
-        Some(window.until),
+        window.until,
         crate::frontend::TreeFor::Recovery,
         |config| {
             // vitri refuses a simplify policy under a disabled simplify stage.
@@ -364,7 +376,7 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Win
                 prepared.reduced.num_vars(),
                 prepared.reduced.clauses().len(),
             );
-            count_reduced(run, prepared.reduced, attempt.vtree, lift_pow2, Some(window.until)).ok()
+            count_reduced(run, prepared.reduced, attempt.vtree, lift_pow2, window.until).ok()
         },
     );
     let (count, peak_pairs) = counted.unwrap_or_else(|error| {
@@ -385,15 +397,13 @@ fn no_sbva_retry_without_dve(run: &Run<'_>, route: &NoSbvaRoute<'_>, window: Win
 fn unreduced_retry(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
     let run = &cx.run;
     eprintln!(
-        "[mc] unreduced-retry: compiling the unreduced formula on {} for up \
-         to {}s before Shannon split",
+        "[mc] unreduced-retry: compiling the unreduced formula on {} {window} before Shannon split",
         PORTFOLIO_VTREE_SPEC,
-        window.reserve.as_secs()
     );
     // The window bounds the retry's vtree construction too. The formula is
     // compiled as it is: no lift to fold.
-    let attempt = attempt_on(run, cx.formula, PORTFOLIO_VTREE_SPEC, 0, Some(window.until))?;
-    let counted = count_attempt(run, attempt, Some(window.until)).ok()?;
+    let attempt = attempt_on(run, cx.formula, PORTFOLIO_VTREE_SPEC, 0, window.until)?;
+    let counted = count_attempt(run, attempt, window.until).ok()?;
     eprintln!("[mc] unreduced-retry: counted");
     Some(counted)
 }
@@ -403,17 +413,19 @@ fn unreduced_retry(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
 /// formula. The retry starts from the session's simplify checkpoint, so only
 /// its Arjun lift is folded.
 fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
-    let stage_deadline = window.until;
     let (run, formula) = (cx.run, cx.formula);
     eprintln!(
         "[mc] monotone-reduction: Arjun skipped the monotone formula — reducing it and compiling \
-         the reduction for up to {}s before Shannon split",
-        window.reserve.as_secs(),
+         the reduction {window} before Shannon split",
     );
     // Arjun gets at most half the window, so the reduction cannot take the
     // compile's share.
-    let arjun_budget = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms).min(window.reserve / 2);
-    let budget = vitri::bundle::RetryBudget::new(stage_deadline, arjun_budget).ok()?;
+    let derived = vitri::config::ArjunBudget::derived_duration(run.config.time_limit_ms);
+    let arjun_budget = window.reserve.map_or(derived, |reserve| derived.min(reserve / 2));
+    // vitri's retry needs a deadline; in a run with none, Arjun's budget
+    // bounds the retry and the compile after it is unbounded.
+    let retry_deadline = window.until.unwrap_or_else(|| Instant::now() + arjun_budget);
+    let budget = vitri::bundle::RetryBudget::new(retry_deadline, arjun_budget).ok()?;
     let retry = FrontendRetryConfig { arjun_skip_monotone: Some(false), ..FrontendRetryConfig::default() };
     let session = cx.session?;
     let retried = match run.config.vtree_time.count(|| session.retry(budget, &retry)) {
@@ -448,7 +460,7 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
         eprintln!("[mc] monotone-reduction: the reduction is no smaller — not compiling it again");
         return None;
     }
-    let counted = count_reduced(&run, reduced, vtree, arjun_pow2, Some(stage_deadline));
+    let counted = count_reduced(&run, reduced, vtree, arjun_pow2, window.until);
     if let Err(stopped) = &counted {
         eprintln!("[mc] monotone-reduction: the compile of the reduction gave up: {stopped}");
     }
