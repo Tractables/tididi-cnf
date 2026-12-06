@@ -2,7 +2,7 @@ use super::*;
 use std::time::{Duration, Instant};
 
 #[test]
-fn the_bisect_retry_stops_at_a_quarter_of_the_limit_only_ahead_of_the_unreduced_retry() {
+fn the_bisect_retry_stops_at_a_quarter_of_the_limit_only_ahead_of_another_fallback() {
     let now = Instant::now();
     let program = now + Duration::from_secs(100);
     let quarter = now + Duration::from_secs(30);

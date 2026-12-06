@@ -213,21 +213,23 @@ names the one that answered ([`stats.md`](stats.md)).
   quarter of the time left at its start remains, and that stop gets the
   retry too. The retry builds its tree in the time left, and one that
   cannot finish the tree gives up. Nothing follows the retry. Under
-  `mc` the same retry is the first fallback when the compile of Arjun's
-  reduction runs out of memory: it compiles the reduction on the bisection
-  up to that compile's own deadline, and the other fallbacks get what is left
-  after it.
+  `mc` the same retry is the first fallback when the first compile runs out
+  of memory: it compiles the same formula on the bisection, and when another
+  fallback follows it stops after a quarter of the time limit, leaving the
+  rest to that fallback.
 - **Monotone reduction** (`monotone-reduction`). Under `mc`, the run asks
   vitri to skip Arjun on a monotone formula, one in which every variable
   occurs in one polarity only: its compile usually answers sooner without the
-  reduction. When that compile gives up with more than five and a half
-  minutes left, Arjun reduces the formula after all and the reduction, when
-  smaller, is compiled, leaving a quarter of the time left, and at least five
-  minutes, to the steps after it.
-- **Later stages.** Behind a failed compile, `mc` tries the no-SBVA retry,
-  support enumeration and the unreduced retry, then splits the formula on a
-  variable; [the support-enumeration stage](support-enum-stage.md) says how
-  they are ordered.
+  reduction. When that compile gives up and the bisection retry, if it ran,
+  gave up too, Arjun reduces the formula after all, on the budget vitri
+  derives from the time limit, and the reduction, when smaller, is compiled
+  up to the run's deadline.
+- **Later stages.** Behind a failed compile of Arjun's reduction, `mc`
+  tries the bisection retry, the no-SBVA retry, support enumeration and the
+  unreduced retry ([the support-enumeration stage](support-enum-stage.md)
+  says how they are ordered); behind a failed compile of a formula with no
+  reduction, the bisection retry and the monotone reduction. Then it splits
+  the formula on a variable.
 - **Simplified-formula fallback in `wmc`.** `run_wmc_count` (`src/stage/wmc.rs`)
   spends up to `ARJUN_SHARE` (a quarter) of the remaining time reducing the
   original formula with Arjun and compiling that reduction (`count_reduced`),

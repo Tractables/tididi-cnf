@@ -35,15 +35,16 @@ use super::support_enum::{EnumOutcome, ProbeMode, support_enum_stage};
 /// A fallback behind the first compile: one row of [`KEPT`] or [`NOT_KEPT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fallback {
-    /// The kept reduction once more, on vitri's hypergraph bisection,
-    /// [`RETRY_VTREE_SPEC`], when [`retry_on_bisection`] applies, as the plain
-    /// compile retries a compile that ran out of memory. The portfolio scores
+    /// The formula the first compile ran on once more, on vitri's hypergraph
+    /// bisection, [`RETRY_VTREE_SPEC`], when [`retry_on_bisection`] applies,
+    /// as the plain compile retries a compile that ran out of memory. The
+    /// portfolio scores
     /// its candidates without compiling on them, and the candidates it ranks
     /// close tend to run out of memory together, while the bisection, which
     /// keeps each clause's variables together, compiles some of those
-    /// formulas in a fraction of the memory. When the unreduced retry follows
-    /// it, it stops at a share of the declared limit, so a retry that does
-    /// not run out of memory leaves that retry its time.
+    /// formulas in a fraction of the memory. When a row follows it, it stops
+    /// at a share of the declared limit, so a retry that does not run out of
+    /// memory leaves that row its time.
     BisectRetry,
     /// The run's input reduced again through a fresh frontend with vitri's
     /// DVE, gate detection and SBVA off, compiled on the bisection tree, when
@@ -84,9 +85,8 @@ const KEPT: [Fallback; 5] = [
     Fallback::SupportEnum(ProbeMode::Resume),
 ];
 
-/// The fallback behind the first compile when vitri kept no reduction: the
-/// monotone reduction.
-const NOT_KEPT: [Fallback; 1] = [Fallback::MonotoneReduction];
+/// The fallbacks behind the first compile when there is no reduction to keep.
+const NOT_KEPT: [Fallback; 2] = [Fallback::BisectRetry, Fallback::MonotoneReduction];
 
 /// What a row may spend: it stops at `until` and announces `reserve`, the
 /// time from its start to `until`; both are `None` in a run with no limit.
@@ -112,7 +112,8 @@ struct Cascade<'a, 's> {
     run: Run<'a>,
     /// The formula the count is for.
     formula: &'a CnfFormula,
-    /// Arjun's kept reduction of `formula`, which the first compile ran on.
+    /// Arjun's kept reduction of `formula`, which the first compile ran on;
+    /// `None` when the first compile ran on `formula` itself.
     kept: Option<&'a ArjunReduction>,
     /// The portfolio's winner the first compile ran on, by its spec.
     pick: Option<&'a str>,
@@ -174,7 +175,7 @@ impl Fallback {
             return false;
         }
         match self {
-            Fallback::BisectRetry => cx.kept.is_some() && cx.stopped.is_some(),
+            Fallback::BisectRetry => cx.stopped.is_some(),
             Fallback::NoSbvaRetry => cx.no_sbva.is_some(),
             Fallback::SupportEnum(ProbeMode::Resume) => cx.enumerated == Some(EnumOutcome::Deferred),
             Fallback::SupportEnum(_) => cx.kept.is_some(),
@@ -196,14 +197,15 @@ impl Fallback {
     }
 
     /// The row's window, opened at `now`: the run's deadline, but for the
-    /// bisection retry ahead of the unreduced retry ([`bisect_retry_deadline`]);
-    /// `None` when no time is left.
+    /// bisection retry ahead of another row, the unreduced retry or the
+    /// monotone reduction ([`bisect_retry_deadline`]); `None` when no time is
+    /// left.
     fn window(self, cx: &Cascade<'_, '_>, now: Instant) -> Option<Window> {
         let program = cx.run.deadline;
         let until = match self {
             Fallback::BisectRetry => {
-                let unreduced_follows = cx.kept.is_some_and(|ar| !the_same_formula(&ar.formula, cx.formula));
-                bisect_retry_deadline(cx.run.config.time_limit_ms, program, unreduced_follows, now)
+                let followed = cx.kept.map_or(cx.monotone, |ar| !the_same_formula(&ar.formula, cx.formula));
+                bisect_retry_deadline(cx.run.config.time_limit_ms, program, followed, now)
             }
             _ => program,
         };
@@ -219,10 +221,10 @@ impl Fallback {
         let run = cx.run;
         match self {
             Fallback::BisectRetry => {
-                let (ar, first) = (cx.kept?, cx.stopped?);
+                let (formula, lift_pow2) = cx.kept.map_or((cx.formula, 0), |ar| (&ar.formula, ar.lift_pow2));
                 let built =
-                    retry_on_bisection(&run, &ar.formula, cx.pick, first, run.deadline, window.until, "[mc]").ok()?;
-                let attempt = attempt_from_vitri_build(ar.formula.clone(), built, ar.lift_pow2);
+                    retry_on_bisection(&run, formula, cx.pick, cx.stopped?, run.deadline, window.until, "[mc]").ok()?;
+                let attempt = attempt_from_vitri_build(formula.clone(), built, lift_pow2);
                 let counted = count_attempt(&run, attempt, window.until).ok()?;
                 eprintln!("[mc] bisect-retry: counted in {}ms", now.elapsed().as_millis());
                 Some(counted)
@@ -505,8 +507,8 @@ pub(super) fn count_primary(
 
 /// No kept reduction: name the tree, then compile the simplified formula,
 /// `formula`, on the vtree vitri built for it, with [`NOT_KEPT`] and Shannon
-/// split behind it. `monotone` says Arjun skipped it as monotone; `session`
-/// is the frontend session that produced it. `None` when nothing answered.
+/// split behind it. `monotone` says Arjun skipped it as monotone; `session` is the
+/// frontend session that produced it. `None` when nothing answered.
 pub(super) fn count_without_reduction(
     run: &Run<'_>,
     formula: CnfFormula,
@@ -516,10 +518,17 @@ pub(super) fn count_without_reduction(
 ) -> Option<Recovered> {
     // Named before the compile starts, as on the primary compile, so a run
     // that gives up still says which tree it was on.
-    run.announce_tree("[mc] compile: no kept reduction — compiling the simplified formula", " on ");
+    let pick = run.announce_tree("[mc] compile: no kept reduction — compiling the simplified formula", " on ");
     let first = || count_attempt(run, attempt_from_vitri_build(formula.clone(), vtree, 0), run.deadline);
-    let fallbacks = |_: &Stopped| {
-        Cascade { session: Some(session), monotone, ..Cascade::new(run, &formula) }.run(&NOT_KEPT)
+    let fallbacks = |stopped: &Stopped| {
+        Cascade {
+            pick: pick.as_deref(),
+            stopped: Some(stopped),
+            session: Some(session),
+            monotone,
+            ..Cascade::new(run, &formula)
+        }
+        .run(&NOT_KEPT)
     };
     count_with_recovery(run, &formula, first, Some(&fallbacks), split_routes(run), count_cofactor)
 }

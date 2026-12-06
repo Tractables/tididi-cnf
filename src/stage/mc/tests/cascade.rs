@@ -114,6 +114,12 @@ fn a_reduction_out_of_memory_is_counted_on_the_bisection() {
         assert_eq!(count, ((num_bigint::BigUint::from(1u32) << N as usize) - 1u32) << LIFT as usize);
         assert_eq!(answered_by, crate::output::AnsweredBy::BisectRetry);
         assert!(bisect(&run, &ar, crate::stage::RETRY_VTREE_SPEC).is_none());
+        // With no reduction kept, the row retries the formula itself.
+        let stopped = super::Stopped::Memory { refused_bytes: None, level: None };
+        let cx = super::Cascade { pick: Some("linear"), stopped: Some(&stopped), ..super::Cascade::new(&run, &ar.formula) };
+        let ((count, _), answered_by) = cx.run(&super::NOT_KEPT).expect("the bisection compiles the formula");
+        assert_eq!(count, (num_bigint::BigUint::from(1u32) << N as usize) - 1u32);
+        assert_eq!(answered_by, crate::output::AnsweredBy::BisectRetry);
         let explicit = crate::config::Config { vtree: Some("linear".to_owned()), ..crate::test_support::minimal_config() };
         assert!(bisect(&crate::test_support::run(eng, &explicit), &ar, "linear").is_none());
     });
