@@ -120,7 +120,7 @@ fn a_cofactor_holds_no_forced_variable() {
         seen.borrow_mut().push((form.num_vars(), form.clauses().len()));
         Ok((fixtures::brute_projected_count(form, 0..form.num_vars() as usize), 0))
     };
-    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None }), None, &Route::ALL, cofactor).unwrap();
+    let got = count_with_recovery(&fixtures::run(eng, &config), &f, || Err(Stopped::Memory { refused_bytes: None, level: None }), None, &Route::ALL, cofactor).unwrap();
     assert_eq!(seen.into_inner(), [(1, 0), (2, 1)]);
     assert_eq!(got.count, fixtures::brute_projected_count(&f, 0..4));
 }

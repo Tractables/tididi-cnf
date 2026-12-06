@@ -146,7 +146,7 @@ fn a_given_tree_runs_only_the_rows_that_build_no_tree() {
         lift_pow2: 0,
         support: crate::problem::ShowSet::from_vars(std::iter::empty()),
     };
-    let stopped = super::Stopped::Memory { refused_bytes: None };
+    let stopped = super::Stopped::Memory { refused_bytes: None, level: None };
     let eng = &tididi::Engine::new();
     let rows = [Fallback::BisectRetry, Fallback::SupportEnum(ProbeMode::DeferWhenDisproved), Fallback::UnreducedRetry, Fallback::MonotoneReduction];
     for vtree in [None, Some("linear".to_owned())] {
