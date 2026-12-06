@@ -11,9 +11,9 @@ fn parent() -> crate::config::Config {
 
 /// vitri's default simplify policy with the equivalence-probing budget the
 /// frontend sets.
-fn probing_for(equivalence_budget_ms: u64) -> vitri::config::SimplifyPolicy {
+fn probing() -> vitri::config::SimplifyPolicy {
     vitri::config::SimplifyPolicy {
-        equivalence_budget_ms: Some(equivalence_budget_ms),
+        equivalence_budget_ms: Some(EQUIVALENCE_PROBING_MS),
         ..vitri::config::SimplifyPolicy::default()
     }
 }
@@ -34,7 +34,7 @@ fn frontend_maps_the_parent_wall_and_simplify_level() {
     assert_eq!(config.vtree_spec, "portfolio");
     assert!(config.retain_arjun_input);
     assert!(config.stages.simplify);
-    assert_eq!(config.simplify, probing_for(11_250));
+    assert_eq!(config.simplify, probing());
     let mut arjun = parent.vitri.arjun;
     arjun.skip_monotone = true;
     assert_eq!(config.arjun, arjun);
@@ -84,7 +84,7 @@ fn frontend_for_compilation_uses_the_parents_vtree_spec() {
     assert_eq!(config.mode, Some(Mode::Compile));
     assert_eq!(config.vtree_spec, "minfill-primal");
     assert!(!config.retain_arjun_input);
-    assert_eq!(config.simplify, probing_for(11_250));
+    assert_eq!(config.simplify, probing());
     config.validate().expect("the compile config is valid");
 
     // The model count builds its one tree on `--vtree` too.
@@ -94,16 +94,15 @@ fn frontend_for_compilation_uses_the_parents_vtree_spec() {
 }
 
 #[test]
-fn equivalence_probing_gets_a_quarter_of_the_limit_up_to_its_cap() {
-    let cases = [(Some(120_000), 30_000), (Some(40_000), 10_000), (Some(3_600_000), 30_000), (None, 30_000)];
-    for (time_limit_ms, expected) in cases {
-        assert_eq!(equivalence_budget_ms(time_limit_ms), expected, "{time_limit_ms:?}");
+fn equivalence_probing_gets_the_same_budget_at_every_limit() {
+    let limits = [Some(40_000), Some(120_000), Some(600_000), Some(1_800_000), Some(3_600_000), None];
+    for time_limit_ms in limits {
         let parent = crate::config::Config { time_limit_ms, ..parent() };
         // The arguments each frontend in `frontend` passes.
         let frontends = [(Mode::Compile, true), (Mode::Mc, true), (Mode::Mc, false), (Mode::Wmc, false)];
         for (mode, arjun) in frontends {
             let config = frontend_config(&parent, mode, None, arjun);
-            assert_eq!(config.simplify, probing_for(expected), "{mode:?} under {time_limit_ms:?}");
+            assert_eq!(config.simplify, probing(), "{mode:?} under {time_limit_ms:?}");
             config.validate().expect("the widened probing budget is a valid request");
         }
     }

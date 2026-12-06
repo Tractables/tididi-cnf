@@ -19,8 +19,8 @@ variable is still refused ([`env.md`](env.md)).
   that ran out of time. A zero limit is already expired; even a shortcut
   answer gives up.
 - **SAT equivalence probing**, part of vitri's simplification of the formula
-  in `compile`, `mc` and `wmc`, gets a quarter of the limit, at most 30 s, and
-  30 s when the run has no limit; probing that finishes in its budget reduces
+  in `compile`, `mc` and `wmc`, gets 30 s, or what is left of the limit when
+  that is less; probing that finishes in its budget reduces
   the formula the same way on every run, where a shorter budget would stop it
   at a different probe each time.
 - **Without a time limit a run has none.** Each stage then keeps a fixed
