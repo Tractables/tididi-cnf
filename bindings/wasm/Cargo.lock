@@ -428,7 +428,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 [[package]]
 name = "vitri"
 version = "0.3.0"
-source = "git+https://github.com/Tractables/vitri?rev=37009ef7bc19d228d9040f2ebb70e8deacf69e25#37009ef7bc19d228d9040f2ebb70e8deacf69e25"
+source = "git+https://github.com/Tractables/vitri?rev=965e632a564382312b319a40bf1c157457c4f9b5#965e632a564382312b319a40bf1c157457c4f9b5"
 dependencies = [
  "goatd",
  "libc",
