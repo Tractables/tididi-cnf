@@ -348,6 +348,7 @@ pub(crate) fn vtree_build_from_vitri(built: vitri::component::VtreeBuild) -> Vtr
         // Read by `PortfolioHistory::record`.
         learned_ms: _,
         implied_clauses,
+        ..
     } = built;
 
     // One set per component, or one for the whole formula when it did not
