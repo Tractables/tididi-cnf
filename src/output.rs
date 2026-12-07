@@ -365,7 +365,7 @@ fn recorded_integer(stats: &mut Stats, count: num_bigint::BigUint, diagram: Opti
 /// settled before the mode dispatches and is recorded once, in
 /// [`open_record`].
 fn record_vtree_candidate(stats: &mut Stats, config: &Config) {
-    if let Some(tree) = ChosenTree::last_winner(&config.portfolio_history) {
+    if let Some(tree) = config.portfolio_history.last_winner() {
         tree.record(stats);
     }
 }
@@ -380,13 +380,6 @@ pub(crate) struct ChosenTree {
 }
 
 impl ChosenTree {
-    /// The winner of the last portfolio build in `history`; `None` when no
-    /// portfolio ran.
-    pub(crate) fn last_winner(history: &vitri::decompose::PortfolioBuildHistory) -> Option<Self> {
-        let spec = history.last_winning_spec()?;
-        Some(ChosenTree { spec, learned_ms: history.last_learned_ms() })
-    }
-
     /// A tree built on its own spec, with no portfolio build behind it.
     pub(crate) fn of_spec(spec: &str) -> Self {
         ChosenTree { spec: spec.to_owned(), learned_ms: None }

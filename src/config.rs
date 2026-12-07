@@ -164,7 +164,7 @@ pub(crate) struct Config {
     pub(crate) vtree: Option<String>,
     /// The portfolio's record of the vtrees it has built, shared by every
     /// vtree request of the run.
-    pub(crate) portfolio_history: vitri::decompose::PortfolioBuildHistory,
+    pub(crate) portfolio_history: crate::vtree::PortfolioHistory,
     /// The time the run's vtree constructions take, which every stage that
     /// builds one adds to and the record reports as `vtree_ms`.
     pub(crate) vtree_time: crate::budget::VtreeTime,
@@ -205,7 +205,7 @@ impl Config {
     ) -> Config {
         Config {
             vtree: settings.vtree.clone(),
-            portfolio_history: vitri::decompose::PortfolioBuildHistory::default(),
+            portfolio_history: crate::vtree::PortfolioHistory::default(),
             vtree_time: crate::budget::VtreeTime::default(),
             source_structure_profile: None,
             preprocess_level: settings.preprocess.unwrap_or(PreprocessLevel::Full),

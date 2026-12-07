@@ -92,7 +92,7 @@ fn the_record_gives_the_learned_trees_time_with_the_tree_it_names() {
     super::close_record(&mut stats, &gave_up(), &Default::default(), Some(retry));
     assert_eq!(stats.learned_ms, None);
     assert!(serde_json::to_value(&stats).unwrap().get("learned_ms").is_none());
-    assert_eq!(ChosenTree::last_winner(&Default::default()), None);
+    assert_eq!(crate::vtree::PortfolioHistory::default().last_winner(), None);
 }
 
 #[test]

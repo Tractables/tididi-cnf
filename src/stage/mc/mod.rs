@@ -259,7 +259,7 @@ fn answered_vtree(run: &Run<'_>, answered_by: AnsweredBy, first: Option<String>)
     match answered_by {
         AnsweredBy::Compile => first,
         AnsweredBy::BisectRetry | AnsweredBy::NoSbvaRetry => Some(RETRY_VTREE_SPEC.to_owned()),
-        AnsweredBy::UnreducedRetry | AnsweredBy::MonotoneReduction => run.config.portfolio_history.last_winning_spec(),
+        AnsweredBy::UnreducedRetry | AnsweredBy::MonotoneReduction => run.config.portfolio_history.last_winner().map(|tree| tree.spec),
         AnsweredBy::Preprocessing
         | AnsweredBy::Enumeration
         | AnsweredBy::SupportEnumeration
