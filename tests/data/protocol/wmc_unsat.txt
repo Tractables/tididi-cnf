@@ -6,5 +6,4 @@ weighted count: 0
 --- stderr
 [input] reading tests/data/wmc_unsat.cnf
 [input] 2 variables, 2 clauses
-[wmc] arithmetic: log (bounded)
 [wmc] preprocessing: simplify=Some(Ran) arjun=None; <t>; UNSAT

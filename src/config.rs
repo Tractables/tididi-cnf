@@ -261,7 +261,7 @@ pub enum Mode {
     /// Count the models: exact, an integer.
     Mc,
     /// Weigh the models by the `c p weight` table: in a bounded-precision log
-    /// domain.
+    /// domain, or exactly when a weight is negative.
     Wmc,
     /// Count the assignments to the `c p show` variables that extend to a
     /// model: exact, an integer.

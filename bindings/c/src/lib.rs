@@ -413,8 +413,9 @@ pub unsafe extern "C" fn tididi_cnf_answer_satisfiable(answer: *const tididi_cnf
 
 /// The count, spelled as the binary's answer line spells it: a decimal
 /// integer for `compile`, `mc` and `pmc`; an exact fraction in lowest terms,
-/// `<numerator>/<denominator>`, for `pwmc`; and for `wmc`, which counts in a
-/// bounded-precision log domain, `<mantissa>e<exponent>` with the mantissa in
+/// `<numerator>/<denominator>`, for `pwmc` and for `wmc` with a negative
+/// weight; and for any other `wmc`, which counts in a bounded-precision log
+/// domain, `<mantissa>e<exponent>` with the mantissa in
 /// [1, 10) and signed when negative, or `0`. The count is over every variable
 /// the formula declares, or over the `c p show` variables on the projected
 /// modes.

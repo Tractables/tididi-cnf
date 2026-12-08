@@ -488,10 +488,11 @@ pub(crate) fn record_mc(stats: &mut Stats, config: &Config, answer: McAnswer) ->
 
 /// The verdict and the record of a weighted count.
 ///
-/// The count is `sign·10^(log10_abs)` in the bounded log domain, which every
-/// weighted count runs in (`src/stage/wmc.rs`), spelled in scientific notation
-/// ([`Count::Log`]), because the magnitude can be astronomically large or
-/// small and a plain f64 would overflow or underflow.
+/// The count is in the domain its compile ran in (`src/stage/wmc.rs`): exact
+/// when a weight is negative ([`Count::Rational`]), otherwise
+/// `sign·10^(log10_abs)` in the bounded log domain, spelled in scientific
+/// notation ([`Count::Log`]), because the magnitude can be astronomically
+/// large or small and a plain f64 would overflow or underflow.
 pub(crate) fn record_wmc(
     stats: &mut Stats,
     config: &Config,
@@ -499,13 +500,14 @@ pub(crate) fn record_wmc(
 ) -> Verdict {
     use tididi::diagram::SignedLog;
     record_vtree_candidate(stats, config);
-    let (satisfiable, s) = match count {
-        WeightedCount::Unsatisfiable => (false, SignedLog::zero()),
-        WeightedCount::Satisfiable(value) => {
-            (true, *value.as_log().expect("the weighted count runs in the log domain"))
-        }
+    let (satisfiable, count) = match count {
+        WeightedCount::Unsatisfiable => (false, Count::Log(SignedLog::zero())),
+        WeightedCount::Satisfiable(value) => match value.as_log() {
+            Some(s) => (true, Count::Log(*s)),
+            None => (true, Count::Rational(value.into_rational())),
+        },
     };
-    recorded(stats, satisfiable, Count::Log(s), None)
+    recorded(stats, satisfiable, count, None)
 }
 
 /// A projected count, PMC's or PWMC's, with the two record fields its stages

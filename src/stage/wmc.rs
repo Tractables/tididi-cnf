@@ -14,14 +14,25 @@ use crate::problem::{Problem, Weighted, WeightedCount};
 use crate::frontend::record::Outcome;
 
 use crate::vtree::{VtreeBuild, VtreeOptions};
+use num_rational::BigRational;
+use num_traits::Signed;
 use tididi::diagram::{Arithmetic, SignedLog, WeightValue};
 
 use super::{Run, run_isolated};
 
-/// The domain every weighted count of this mode runs in: the bounded log
-/// domain. The answer carries a tolerance, and log arithmetic avoids the digit
-/// growth of exact rationals.
-const ARITHMETIC: Arithmetic = Arithmetic::SignedLog;
+/// The domain a weighted compile over `weights`, reduced-space `(w_neg, w_pos)`
+/// pairs, runs in. With no negative weight every sum adds terms of one sign,
+/// and the bounded log domain is accurate to rounding without the digit growth
+/// of exact rationals. A negative weight lets terms of opposite sign cancel,
+/// and a sum far smaller than its terms keeps none of its digits in bounded
+/// precision, so that compile runs in exact rationals.
+fn arithmetic(weights: &[(BigRational, BigRational)]) -> Arithmetic {
+    if weights.iter().any(|(w_neg, w_pos)| w_neg.is_negative() || w_pos.is_negative()) {
+        Arithmetic::ExactRational
+    } else {
+        Arithmetic::SignedLog
+    }
+}
 
 /// The share of the time left, from when the compiles start, that the reduced
 /// attempt may use before the simplified formula takes over. The simplified
@@ -33,8 +44,8 @@ const ARJUN_SHARE: f64 = 0.25;
 /// One weighted compile under panic isolation: the caller's bound root and
 /// component vtrees for `problem.formula` when it has them, otherwise a fresh
 /// `portfolio` vtree whose construction is bounded by `deadline`; then the
-/// rational semiring over `problem.weights` (reduced-space `(w_neg, w_pos)`
-/// pairs), the marginalizing count, and `problem.lift` applied to the
+/// rational semiring over `problem.weights` in the domain [`arithmetic`]
+/// picks for them, the marginalizing count, and `problem.lift` applied to the
 /// diagram's answer. A panic, such as an allocation failure, is logged as
 /// `[wmc] compile: panicked` and returns `None`, handing the time to the next
 /// attempt; so does a vtree that cannot be built.
@@ -45,6 +56,12 @@ fn compile_weighted(
     deadline: Option<Instant>,
 ) -> Option<WeightedCount<WeightValue>> {
     let eng = run.eng;
+    let arithmetic = arithmetic(&problem.weights);
+    // The domain decides which exact-only rewrites can run, so the log says it.
+    eprintln!(
+        "[wmc] arithmetic: {}",
+        if arithmetic == Arithmetic::ExactRational { "exact rational (a weight is negative)" } else { "log (bounded)" }
+    );
     run_isolated("[wmc] compile", || {
         let built = match prebuilt {
             Some(built) => built,
@@ -66,7 +83,7 @@ fn compile_weighted(
             &built.root,
             crate::compile::ComponentPlan::from_components(built.components.as_deref()),
             crate::convert::rational_weight_algebra(&problem.weights),
-            ARITHMETIC,
+            arithmetic,
             deadline,
         )
         .map(|raw| raw.map(|raw| raw.mul_rational(&problem.lift)))
@@ -86,8 +103,6 @@ pub(crate) fn run_wmc_count(
     declared_weights: Option<&vitri::cnf::WeightTable>,
 ) -> Result<WeightedCount<WeightValue>, crate::Error> {
     let program_deadline = run.deadline;
-    // The domain decides which exact-only rewrites can run, so the log says it.
-    eprintln!("[wmc] arithmetic: log (bounded)");
     // The declared table as vitri reads it: its count chain resolves every
     // literal the table leaves out.
     let orig_table = declared_weights.cloned().unwrap_or_default();
@@ -237,7 +252,6 @@ pub(crate) fn run_wmc_bundle(
     run: &Run<'_>,
     outcome: Outcome<Weighted>,
 ) -> Result<WeightedCount<WeightValue>, crate::Error> {
-    eprintln!("[wmc] arithmetic: log (bounded)");
     let problem = match outcome {
         Outcome::Unsat => {
             eprintln!("[wmc] preprocessing: UNSAT");
@@ -255,8 +269,9 @@ pub(crate) fn run_wmc_bundle(
         .ok_or_else(crate::Error::compile_gave_up)
 }
 
-/// A weighted answer in [`ARITHMETIC`], the domain the compiles answer in.
-fn weight_value(value: num_rational::BigRational) -> WeightValue {
+/// The answer of a run that preprocessing resolved, so no weight is left to
+/// cancel: in the log domain, as a compile with no negative weight answers.
+fn weight_value(value: BigRational) -> WeightValue {
     WeightValue::log(SignedLog::from_rational(&value))
 }
 
