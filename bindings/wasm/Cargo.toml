@@ -27,7 +27,7 @@ tididi-cnf = { path = "../.." }
 serde_json = "1"
 # Not called here: vitri's build script hands GMP's side modules to its direct
 # dependents only, and build.rs puts them on this program's link line.
-vitri = { version = "0.3.0", git = "https://github.com/Tractables/vitri", rev = "965e632a564382312b319a40bf1c157457c4f9b5" }
+vitri = { version = "0.4.0", git = "https://github.com/Tractables/vitri", rev = "acb9a935f0f4e513db66102371a51b670e8f6657" }
 
 # This crate's Cargo.lock holds cc at the version vitri's browser build locks:
 # the older cc in the repository's Cargo.lock passes em++ -fno-exceptions,

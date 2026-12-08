@@ -344,8 +344,9 @@ dependencies = [
 
 [[package]]
 name = "tididi"
-version = "0.2.0"
-source = "git+https://github.com/Tractables/tididi?branch=main#fc30d87d82c9722c88cd98fa068fc161d55682c8"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b878df6bd36ddfa80719f503b5ce3b713fe339c2fa5b3448b873d75dbab47635"
 dependencies = [
  "itoa",
  "num-bigint",
@@ -418,8 +419,8 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "vitri"
-version = "0.3.0"
-source = "git+https://github.com/Tractables/vitri?rev=965e632a564382312b319a40bf1c157457c4f9b5#965e632a564382312b319a40bf1c157457c4f9b5"
+version = "0.4.0"
+source = "git+https://github.com/Tractables/vitri?rev=acb9a935f0f4e513db66102371a51b670e8f6657#acb9a935f0f4e513db66102371a51b670e8f6657"
 dependencies = [
  "goatd",
  "libc",

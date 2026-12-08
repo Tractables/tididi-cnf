@@ -176,7 +176,9 @@ changed since the last one: the release workflow checks the tag against those
 files, builds and runs the Linux binary, and attaches it to the release with
 the licence texts it needs. The Python workflow builds and tests the wheel,
 uploads it to PyPI, with the `PYPI_API_TOKEN` secret or trusted publishing,
-and attaches the GMP source the wheel bundles to the release. Publish the crate
-from the tag with `cargo publish --locked`. Last, run the Docs workflow with
+and attaches the GMP source the wheel bundles to the release. The Publish crate
+workflow packages the crate at the tag and uploads it to crates.io through
+trusted publishing; if it fails, run it again by hand with the tag as its
+`ref`. Last, run the Docs workflow with
 `publish` ticked, so that the documentation and the browser page on GitHub
 Pages follow the release.

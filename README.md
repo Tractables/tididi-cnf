@@ -43,8 +43,8 @@ which introduced TDDs.
 
 Every tool runs on all 1,400 track-1 entries of the 2020–2026 Model Counting
 Competitions, 1,153 distinct formulas, with two minutes, one CPU and 60 GiB
-per instance. The [evaluation](docs/evaluation.md) has the full tables and the
-method, and the [interactive plots](https://tractables.github.io/tididi-cnf/evaluation/)
+per instance, and tididi-cnf was measured at version 0.1.0. The
+[evaluation](docs/evaluation.md) has the full tables and the method, and the [interactive plots](https://tractables.github.io/tididi-cnf/evaluation/)
 show every run.
 
 ### Compiling, against decision-diagram packages
