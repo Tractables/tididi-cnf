@@ -368,7 +368,7 @@ impl Walk<'_> {
 /// What the walk found: the projected function, or, when no show variable is
 /// left, whether the formula has a model.
 pub(super) enum ShowFunction {
-    Diagram(Compiled),
+    Diagram(Box<Compiled>),
     NoShow { satisfiable: bool },
 }
 
@@ -523,7 +523,7 @@ pub(super) fn show_walk(
     if std::env::var_os("TIDIDI_WALK_EXT").is_some() {
         extension_census(tag, work, &walk.is_show, run.deadline);
     }
-    Some(ShowFunction::Diagram(Compiled { diagram, forgotten: 0, peak_pairs: 0 }))
+    Some(ShowFunction::Diagram(Box::new(Compiled { diagram, forgotten: 0, peak_pairs: 0 })))
 }
 
 /// Diagnostic (`TIDIDI_WALK_EXT`): the hidden extensions of the feasible show
