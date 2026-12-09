@@ -50,7 +50,7 @@ pub(crate) fn preprocess_problem<D: Domain>(
     show: Option<&vitri::cnf::ShowSet<vitri::cnf::Original>>,
     weights: Option<&vitri::cnf::WeightTable>,
     config: &vitri::RunConfig,
-    work: &crate::budget::VtreeTime,
+    work: &crate::work::BudgetedWork,
 ) -> Result<(Outcome<D>, Report), vitri::VitriError> {
     let meta = vitri::cnf::CnfMeta::from_parts(
         formula.num_vars(),

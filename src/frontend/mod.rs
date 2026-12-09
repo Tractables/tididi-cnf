@@ -93,7 +93,7 @@ fn add_implied_clauses(
     config: &vitri::RunConfig,
 ) {
     let config = vitri::RunConfig { implicates_ms: parent.vitri.implicates_ms, ..config.clone() };
-    built.implied_clauses = parent.vtree_time.time(|| vitri::component::implied_clauses(formula, built, &config));
+    built.implied_clauses = parent.work.time_vtree(|| vitri::component::implied_clauses(formula, built, &config));
 }
 
 /// The vtree selection every frontend of a run makes: the run's portfolio
@@ -121,7 +121,7 @@ pub(crate) fn wmc_frontend(
     let config = frontend_config(parent, vitri::cnf::Mode::Wmc, deadline, false);
     let selection = run_selection(parent)?;
     let vitri::bundle::VitriRun { preprocessed, vtree, .. } =
-        parent.vtree_time.count(|| vitri::bundle::run(formula, &meta, &config, &selection))?;
+        parent.work.count_vtree(|| vitri::bundle::run(formula, &meta, &config, &selection))?;
     let PreprocessBundle { reduced, record, stages, telemetry, .. } = preprocessed;
     let outcome = outcome::<Weighted>(reduced, &record)?;
     let vtree = match charged(vtree, parent) {
@@ -164,7 +164,7 @@ pub(crate) fn compile_frontend(
     let config = frontend_config(parent, vitri::cnf::Mode::Compile, deadline, true);
     let selection = run_selection(parent)?;
     let vitri::bundle::VitriRun { preprocessed, mut vtree, .. } =
-        parent.vtree_time.count(|| vitri::bundle::run(formula, &meta, &config, &selection))?;
+        parent.work.count_vtree(|| vitri::bundle::run(formula, &meta, &config, &selection))?;
     let PreprocessBundle { reduced, record, telemetry, .. } = preprocessed;
     if let vitri::bundle::RunVtree::Built(built) = &mut vtree {
         add_implied_clauses(built, &reduced, parent, &config);
@@ -180,7 +180,7 @@ pub(crate) fn compile_frontend(
 
 /// Convert one plain-MC frontend run, the first or a later attempt from a live
 /// session, into the compiler's types, converting the vtree once and adding
-/// its construction to the run's `vtree_time`.
+/// its construction to the run's `work`.
 pub(crate) fn mc_frontend_attempt(run: vitri::bundle::VitriRun, parent: &Config) -> McFrontendAttempt {
     let mut vtree = frontend_vtree(run.vtree, parent);
     // The tree vitri built around the marked gates is the one their marks
@@ -202,12 +202,12 @@ fn frontend_vtree(vtree: vitri::bundle::RunVtree, parent: &Config) -> FrontendVt
 }
 
 /// Every frontend's vtree crosses here, and the construction time vitri
-/// reports for it is added to the run's `vtree_time` here: the frontend's one
+/// reports for it is added to the run's `work` here: the frontend's one
 /// call also preprocesses, so timing the call would count that too. A
 /// portfolio winner it carries goes into the run's `portfolio_history`.
 fn charged(vtree: vitri::bundle::RunVtree, parent: &Config) -> vitri::bundle::RunVtree {
     if let vitri::bundle::RunVtree::Built(built) = &vtree {
-        parent.vtree_time.add(std::time::Duration::from_millis(built.construction_ms));
+        parent.work.add_vtree(std::time::Duration::from_millis(built.construction_ms));
         parent.portfolio_history.record(built);
     }
     vtree
@@ -248,8 +248,8 @@ pub(crate) fn with_mc_frontend_adjusted<R>(
     let mut config = frontend_config(parent, vitri::cnf::Mode::Mc, deadline, true);
     adjust(&mut config);
     let selection = run_selection(parent)?;
-    let mut session = parent.vtree_time.budgeted(|| vitri::bundle::frontend(formula, &meta, &config, &selection))?;
-    let mut run = parent.vtree_time.count(|| session.prepare())?;
+    let mut session = parent.work.budgeted(|| vitri::bundle::frontend(formula, &meta, &config, &selection))?;
+    let mut run = parent.work.count_vtree(|| session.prepare())?;
     // Implied clauses over marked gates would be clauses on variables the
     // compile evaluates away.
     if let (TreeFor::MainCompile, vitri::bundle::RunVtree::Built(built), None) =

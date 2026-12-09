@@ -343,7 +343,7 @@ pub(crate) fn vtree_build_from_vitri(built: vitri::component::VtreeBuild) -> Vtr
         limits: _,
         cached_components: _,
         // A frontend adds it to the run's vtree time; a stage times its own
-        // builds (`budget::VtreeTime`).
+        // builds (`work::BudgetedWork`).
         construction_ms: _,
         // Read by `PortfolioHistory::record`.
         learned_ms: _,

@@ -155,8 +155,8 @@ impl Settings {
 
 /// The run's settings: what the caller asked for, the mode the instance
 /// resolved, `source_structure_profile`, which the driver measures on the
-/// instance, and what the run's vtree constructions share,
-/// `portfolio_history` and `vtree_time`.
+/// instance, what the run's vtree constructions share, `portfolio_history`,
+/// and the record of its budgeted work, `work`.
 pub(crate) struct Config {
     /// `--vtree`, when the caller gave it: the construction every frontend
     /// builds its tree on, and under the model count the only tree: no
@@ -165,9 +165,10 @@ pub(crate) struct Config {
     /// The portfolio's record of the vtrees it has built, shared by every
     /// vtree request of the run.
     pub(crate) portfolio_history: crate::vtree::PortfolioHistory,
-    /// The time the run's vtree constructions take, which every stage that
-    /// builds one adds to and the record reports as `vtree_ms`.
-    pub(crate) vtree_time: crate::budget::VtreeTime,
+    /// The run's time-budgeted work: its vtree construction time, which every
+    /// stage that builds one adds to and the record reports as `vtree_ms`, and
+    /// the instructions and compile inputs the record reports with it.
+    pub(crate) work: crate::work::BudgetedWork,
     /// vitri's structure profile of the source formula before preprocessing,
     /// measured once by the driver and copied into every vtree-selection
     /// request of the run.
@@ -206,7 +207,7 @@ impl Config {
         Config {
             vtree: settings.vtree.clone(),
             portfolio_history: crate::vtree::PortfolioHistory::default(),
-            vtree_time: crate::budget::VtreeTime::default(),
+            work: crate::work::BudgetedWork::default(),
             source_structure_profile: None,
             preprocess_level: settings.preprocess.unwrap_or(PreprocessLevel::Full),
             mode,

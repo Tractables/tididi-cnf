@@ -115,7 +115,7 @@ pub(crate) fn minimal_config() -> Config {
     Config {
         vtree: None,
         portfolio_history: crate::vtree::PortfolioHistory::default(),
-        vtree_time: crate::budget::VtreeTime::default(),
+        work: crate::work::BudgetedWork::default(),
         source_structure_profile: None,
         preprocess_level: PreprocessLevel::None,
         mode: Mode::Compile,

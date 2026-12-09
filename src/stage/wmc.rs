@@ -48,7 +48,7 @@ fn compile_weighted(
     run_isolated("[wmc] compile", || {
         let built = match prebuilt {
             Some(built) => built,
-            None => crate::vtree::built_or_give_up(run.config.vtree_time.time(|| {
+            None => crate::vtree::built_or_give_up(run.config.work.time_vtree(|| {
                 crate::vtree::build_vtree_with_components(
                     &problem.formula,
                     super::PORTFOLIO_VTREE_SPEC,
@@ -196,7 +196,7 @@ fn count_reduced(
         None,
         Some(orig_table),
         &arjun_config,
-        &run.config.vtree_time,
+        &run.config.work,
     ) {
         Ok((Outcome::Reduced(problem), report))
             if matches!(report.stages.arjun, Some(vitri::bundle::StageOutcome::Ran)) =>

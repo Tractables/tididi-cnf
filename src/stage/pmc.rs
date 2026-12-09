@@ -96,7 +96,7 @@ fn structured_shatter(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unwe
         // plan. Request that exact Whole construction at vitri's boundary
         // instead of building Split and discarding it.
         crate::vtree::built_or_give_up(
-            run.config.vtree_time.time(|| crate::vtree::build_vtree(f, super::PORTFOLIO_VTREE_SPEC, &vtree_ctx)),
+            run.config.work.time_vtree(|| crate::vtree::build_vtree(f, super::PORTFOLIO_VTREE_SPEC, &vtree_ctx)),
         )
     });
     match total {
@@ -134,7 +134,7 @@ fn minimize_projection(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unw
         Some(std::time::Duration::from_millis(budget_ms)),
         vitri::config::ProjectionPolicy::ArjunOnly(vitri::config::ProjectionNoGain::Reject),
     );
-    let work = &run.config.vtree_time;
+    let work = &run.config.work;
     projection_step(problem, None, &preprocess_config, work, "[pmc] minimize-projection", "the raw formula")
 }
 
@@ -157,7 +157,7 @@ fn enumerate(run: &Run<'_>, problem: &Problem<Unweighted>, small_show: bool) -> 
         skip_near_full: true,
         deadline: run.deadline,
     };
-    enumerate_show("[pmc]", &problem.formula, show, Models::default(), limits, true, &run.config.vtree_time)
+    enumerate_show("[pmc]", &problem.formula, show, Models::default(), limits, true, &run.config.work)
         .map_or(Step::Decline, Step::Answer)
 }
 
@@ -175,7 +175,7 @@ fn strengthen_and_eliminate(run: &Run<'_>, problem: &Problem<Unweighted>) -> Ste
         None,
         vitri::config::ProjectionPolicy::Full,
     );
-    let work = &run.config.vtree_time;
+    let work = &run.config.work;
     projection_step(problem, None, &tail_config, work, "[pmc] strengthen-eliminate", "the first bundle")
 }
 
@@ -291,7 +291,7 @@ fn compile_projected(run: &Run<'_>, problem: &Problem<Unweighted>, trace: &Trace
     };
 
     let t_compile = Instant::now();
-    let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
+    let clock = crate::work::CompileClock::start(&run.config.work);
     // First-try deadline for reactive recovery: `min(0.2 × wall, 2 s)` from
     // `t_compile`, capped at `program_deadline`. The compile arms it on the
     // engine and checks it between steps so a stalled compile yields to
@@ -369,7 +369,7 @@ pub(crate) fn run_pmc_count(
     let trivial = |problem: &Problem<Unweighted>, trace: &Trace| trivial_residual("[pmc] trivial", problem, trace);
     let compile = |problem: &Problem<Unweighted>, trace: &Trace| compile_projected(run, problem, trace);
     let Some(show) = &problem.show else {
-        return run_stages(problem, &[&trivial, &compile], run.deadline, &run.config.vtree_time);
+        return run_stages(problem, &[&trivial, &compile], run.deadline, &run.config.work);
     };
     let small_show = small_show_gate(&problem.formula, show);
     let shatter = |problem: &Problem<Unweighted>, _: &Trace| structured_shatter(run, problem);
@@ -379,5 +379,5 @@ pub(crate) fn run_pmc_count(
     let enumerate = |problem: &Problem<Unweighted>, _: &Trace| enumerate(run, problem, small_show);
     let strengthen = |problem: &Problem<Unweighted>, _: &Trace| strengthen_and_eliminate(run, problem);
     let stages: [Stage<'_, Unweighted>; 7] = [&shatter, &minimize, &trivial, &enumerate, &strengthen, &trivial, &compile];
-    run_stages(problem, &stages, run.deadline, &run.config.vtree_time)
+    run_stages(problem, &stages, run.deadline, &run.config.work)
 }

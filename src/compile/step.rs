@@ -141,7 +141,7 @@ impl DiagramClauses {
 /// short by the deadline, or an apply was refused (`OverBudget` / `OutputCap`).
 /// A node proved UNSAT answers ⊥ at once, however much is left uncompiled.
 ///
-/// The run's [`VtreeTime`](crate::budget::VtreeTime) notes the formula and
+/// The run's [`BudgetedWork`](crate::work::BudgetedWork) notes the formula and
 /// vtree, and counts a compile that stopped at a deadline as budgeted work.
 pub(crate) fn compile_component(
     eng: &Engine,

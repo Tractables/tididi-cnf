@@ -156,7 +156,7 @@ fn reduce_branch(
         Some(exact_arjun),
         vitri::config::ProjectionPolicy::ArjunOnly(vitri::config::ProjectionNoGain::KeepSound),
     );
-    let work = &run.config.vtree_time;
+    let work = &run.config.work;
     projection_step(&input, None, &preprocess_config, work, "[pmc] condition", "the branch input")
 }
 

@@ -226,6 +226,7 @@ mod output;
 mod problem;
 mod run;
 mod stage;
+mod work;
 
 #[cfg(test)]
 #[path = "tests/support.rs"]

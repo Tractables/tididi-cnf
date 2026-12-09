@@ -388,7 +388,7 @@ fn monotone_reduction(cx: &Cascade<'_, '_>, window: Window) -> Option<Counted> {
     let budget = vitri::bundle::RetryBudget::new(retry_deadline, arjun_budget).ok()?;
     let retry = FrontendRetryConfig { arjun_skip_monotone: Some(false), ..FrontendRetryConfig::default() };
     let session = cx.session?;
-    let retried = match run.config.vtree_time.count(|| session.retry(budget, &retry)) {
+    let retried = match run.config.work.count_vtree(|| session.retry(budget, &retry)) {
         Ok(Some(retried)) => retried,
         Ok(None) => {
             eprintln!("[mc] monotone-reduction: Arjun kept no reduction — Shannon split next");

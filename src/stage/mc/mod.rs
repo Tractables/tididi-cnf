@@ -209,7 +209,7 @@ fn reduction(outcome: Option<&vitri::bundle::StageOutcome>) -> Option<Reduction>
 /// preprocessing and Arjun that [`count_mc`] runs first.
 pub(crate) fn run_mc_count(run: &Run<'_>, formula: &CnfFormula) -> Result<McAnswer, crate::Error> {
     eprintln!("[mc] preprocessing: start");
-    let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
+    let clock = crate::work::CompileClock::start(&run.config.work);
     // The stage that gave up has already said so on stderr, and there is no
     // other path behind this one.
     let out = count_mc(run, formula).ok_or_else(crate::Error::compile_gave_up)?;
@@ -292,7 +292,7 @@ pub(crate) fn run_mc_bundle(
     eprintln!("[vtree] {}", run.config.vtree_name());
     eprintln!("[mc] compile: start");
     // In-loop sub-vtree builds bill to `vtree_ms`, not `compile_ms`.
-    let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
+    let clock = crate::work::CompileClock::start(&run.config.work);
     let compile = || {
         let built = run.config.bundle_tree().expect("a bundle with a formula to compile has its vtree");
         count_attempt(run, attempt_from_vitri_build(reduced.clone(), built.clone().bind(run), 0), run.deadline)

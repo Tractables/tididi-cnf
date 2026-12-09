@@ -86,7 +86,7 @@ pub(crate) struct CompileRun<'a> {
     /// The run's budgeted work, which counts a compile that stopped at a
     /// deadline and hashes each compile's input; `None`
     /// records nothing.
-    pub(crate) work: Option<&'a crate::budget::VtreeTime>,
+    pub(crate) work: Option<&'a crate::work::BudgetedWork>,
     /// The instant after which the compile stops at its next vtree node once
     /// its footprint nears the address-space limit
     /// ([`crate::mem::footprint_near_limit`]), so that a retry gets the time

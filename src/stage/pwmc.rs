@@ -112,7 +112,7 @@ fn pwmc_show_enum_fastpath(
         }
     };
     let limits = EnumLimits { allsat_wall_ms, model_budget_override, skip_near_full: false, deadline: run.deadline };
-    let work = &run.config.vtree_time;
+    let work = &run.config.work;
     enumerate_show("[pwmc]", formula, show?, WeightedModels::new(weights), limits, forecast, work)
 }
 
@@ -156,7 +156,7 @@ fn pwmc_compile_evaluate(
         };
         let plan = crate::compile::ComponentPlan::from_components(built.components.as_deref());
         let compile = crate::compile::CompileOptions { plan, output, ..crate::compile::CompileOptions::default() };
-        let clock = crate::budget::CompileClock::start(&run.config.vtree_time);
+        let clock = crate::work::CompileClock::start(&run.config.work);
         // An apply-deadline cut returns `None` here: scored unsolved.
         let compiled = crate::compile::settle(crate::compile::compile_with(
             eng,
@@ -474,7 +474,7 @@ fn preprocess(
 ) -> Step<Weighted> {
     let config =
         pwmc_preprocess_config(run.config, problem.formula.num_vars() as u64, run.deadline, Instant::now());
-    let work = &run.config.vtree_time;
+    let work = &run.config.work;
     projection_step(problem, declared_weights, &config, work, "[pwmc] preprocessing", "the raw formula")
 }
 
@@ -628,14 +628,14 @@ pub(crate) fn run_pwmc_count(
     let symmetric = |problem: &Problem<Weighted>, trace: &Trace| symmetric_subsumption(run, problem, trace);
     let compile = |problem: &Problem<Weighted>, trace: &Trace| compile_evaluate(run, problem, trace);
     if problem.show.is_none() {
-        return run_stages(problem, &[&preprocess, &trivial, &symmetric, &compile], run.deadline, &run.config.vtree_time);
+        return run_stages(problem, &[&preprocess, &trivial, &symmetric, &compile], run.deadline, &run.config.work);
     }
     let decompose_input = |problem: &Problem<Weighted>, _: &Trace| decompose_input(run, problem);
     let enumerate = |problem: &Problem<Weighted>, _: &Trace| enumerate(run, problem);
     let decompose_reduced = |problem: &Problem<Weighted>, _: &Trace| decompose_reduced(run, problem);
     let stages: [Stage<'_, Weighted>; 7] =
         [&decompose_input, &preprocess, &enumerate, &trivial, &decompose_reduced, &symmetric, &compile];
-    run_stages(problem, &stages, run.deadline, &run.config.vtree_time)
+    run_stages(problem, &stages, run.deadline, &run.config.work)
 }
 
 #[cfg(test)]

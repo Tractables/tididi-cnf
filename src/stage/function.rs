@@ -60,7 +60,7 @@ fn compile_attempt(run: &Run<'_>, attempt: CompileFrontendAttempt) -> Result<Com
             // The portfolio's winner, `None` when no portfolio ran.
             let pick = run.announce_tree(&format!("[vtree] {}", config.vtree_name()), ": ");
             eprintln!("[compile] start");
-            let clock = crate::budget::CompileClock::start(&config.vtree_time);
+            let clock = crate::work::CompileClock::start(&config.work);
             let (compiled, answered_by) = compile_with_retry(run, &reduced, built, pick.as_deref())?;
             let tdd = compiled.diagram;
             let compile_ms = clock.compile_ms(0);

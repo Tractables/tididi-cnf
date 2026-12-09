@@ -126,7 +126,7 @@ pub(super) fn built_on(run: &Run<'_>, formula: &CnfFormula, spec: &str, deadline
     let options = VtreeOptions::default()
         .with_deadline(vtree_deadline(deadline))
         .with_run_policy(run.config);
-    let built = run.config.vtree_time.time(|| build_vtree_with_components(formula, spec, &options));
+    let built = run.config.work.time_vtree(|| build_vtree_with_components(formula, spec, &options));
     Some(built_or_give_up(built)?.bind(run))
 }
 

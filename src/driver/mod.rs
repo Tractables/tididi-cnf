@@ -183,7 +183,7 @@ fn solve_on(
     // The library leaves both off by default; on model counting they measured
     // faster together.
     let _counting = eng.limits().edit(|s| {
-        let s = s.with_table_clock(Some(crate::budget::instructions_now)).with_merge_clock(Some(crate::budget::instructions_now));
+        let s = s.with_table_clock(Some(crate::work::instructions_now)).with_merge_clock(Some(crate::work::instructions_now));
         match config.mode {
             Mode::Mc => s.with_table_regions(Some(tididi::limits::TableRegions::DEFAULT)).with_function_merge(true),
             _ => s,
@@ -207,14 +207,14 @@ fn solve_on(
             config: &config,
             deadline: program_deadline,
             compile: CompileRun {
-                work: Some(&config.vtree_time),
+                work: Some(&config.work),
                 ..CompileRun::default()
             },
             started_on: &started_on,
         };
         dispatch_mode(&run, &mut stats, formula, &meta, record.as_ref())
     });
-    crate::output::close_record(&mut stats, &verdict, &config.vtree_time, started_on.into_inner());
+    crate::output::close_record(&mut stats, &verdict, &config.work, started_on.into_inner());
     let t = eng.limits().table_stats();
     if t.roots > 0 {
         eprintln!(
@@ -226,7 +226,7 @@ fn solve_on(
             t.expanded_for_operand, t.expanded_for_sum, t.carried, t.routed, t.folded, t.folded_inside,
             t.root_nodes, t.root_slots, t.reexpanded_pairs,
             t.table_conjunctions, t.tabulation_ticks, t.expansion_ticks, t.conjunction_ticks,
-            crate::budget::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
+            crate::work::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
         );
     }
     let m = eng.limits().function_merge_stats();
@@ -235,7 +235,7 @@ fn solve_on(
             "c fmerge passes {} roots {} keyed_pairs {} nodes {} classes {} overflow_roots {} overflow_pairs {} \
              zero_roots {} zero_pairs {} refused_roots {} instructions {} clock_fails {}",
             m.passes, m.roots, m.keyed_pairs, m.nodes, m.classes, m.overflow_roots, m.overflow_pairs,
-            m.zero_roots, m.zero_pairs, m.refused_roots, m.ticks, crate::budget::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
+            m.zero_roots, m.zero_pairs, m.refused_roots, m.ticks, crate::work::CLOCK_FAILS.load(std::sync::atomic::Ordering::Relaxed)
         );
     }
     match verdict {

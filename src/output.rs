@@ -297,7 +297,7 @@ pub(crate) fn exit_reason<T>(outcome: &Result<T, Error>) -> &'static str {
 pub(crate) fn close_record(
     stats: &mut Stats,
     outcome: &Result<Verdict, Error>,
-    vtree: &crate::budget::VtreeTime,
+    work: &crate::work::BudgetedWork,
     started_on: Option<ChosenTree>,
 ) {
     stats.exit_reason = Some(exit_reason(outcome));
@@ -313,10 +313,10 @@ pub(crate) fn close_record(
         stats.answered_by = None;
         stats.answered_vtree = None;
     }
-    stats.vtree_ms = vtree.total().map(|time| time.as_millis() as u64);
-    stats.vtree_instructions = vtree.instructions();
-    stats.budgeted_instructions = vtree.budgeted_instructions();
-    (stats.compiled_formulas_hash, stats.compiled_vtrees_hash) = vtree.compiled_hashes();
+    stats.vtree_ms = work.vtree_time().map(|time| time.as_millis() as u64);
+    stats.vtree_instructions = work.vtree_instructions();
+    stats.budgeted_instructions = work.budgeted_instructions();
+    (stats.compiled_formulas_hash, stats.compiled_vtrees_hash) = work.compiled_hashes();
     if stats.vtree_candidate.is_none()
         && let Some(tree) = started_on
     {

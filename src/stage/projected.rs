@@ -72,7 +72,7 @@ pub(super) type Stage<'s, D> = &'s dyn Fn(&Problem<D>, &Trace) -> Step<D>;
 
 /// Run `stages` in order on `problem`; the first answer, lifted, with the
 /// show set it was answered over and the stages' wall less the rewrites' and
-/// the vtree construction's, which the run's `vtree_time` holds. Checks the
+/// the vtree construction's, which the run's `work` holds. Checks the
 /// run's deadline on both sides of each stage, including shortcuts and native
 /// preprocessing calls.
 ///
@@ -84,14 +84,14 @@ pub(super) fn run_stages<D: Domain>(
     problem: Problem<D>,
     stages: &[Stage<'_, D>],
     deadline: Option<Instant>,
-    vtree_time: &crate::budget::VtreeTime,
+    work: &crate::work::BudgetedWork,
 ) -> Result<Projected<D::Value>, crate::Error> {
     let mut trace = Trace {
         input_vars: problem.formula.num_vars(),
         input_clauses: problem.formula.clauses().len(),
         preprocess_ms: 0,
     };
-    let clock = crate::budget::CompileClock::start(vtree_time);
+    let clock = crate::work::CompileClock::start(work);
     let mut problem = problem;
     for stage in stages {
         crate::budget::check_deadline(deadline)?;
@@ -135,7 +135,7 @@ pub(super) fn run_projected_bundle<D: Domain>(
     };
     let trivial_tag = format!("[{mode}] trivial");
     let trivial = |problem: &Problem<D>, trace: &Trace| trivial_residual(&trivial_tag, problem, trace);
-    run_stages(problem, &[&trivial, compile], run.deadline, &run.config.vtree_time)
+    run_stages(problem, &[&trivial, compile], run.deadline, &run.config.work)
 }
 
 /// Count `show`'s feasible assignments by enumeration
@@ -153,7 +153,7 @@ pub(super) fn enumerate_show<T: Tally + Clone>(
     tally: T,
     limits: EnumLimits,
     forecast: bool,
-    work: &crate::budget::VtreeTime,
+    work: &crate::work::BudgetedWork,
 ) -> Option<T::Value> {
     let mut ctl = AllsatCtl::with_forecast(forecast);
     let started = Instant::now();
@@ -190,7 +190,7 @@ pub(super) fn projection_step<D: Domain>(
     problem: &Problem<D>,
     weights: Option<&vitri::cnf::WeightTable>,
     config: &vitri::RunConfig,
-    work: &crate::budget::VtreeTime,
+    work: &crate::work::BudgetedWork,
     tag: &str,
     kept: &str,
 ) -> Step<D> {
@@ -287,7 +287,7 @@ pub(super) fn count_vtree(
     ctx: &VtreeOptions,
     show: Option<&ShowSet>,
 ) -> Option<CountVtree> {
-    let built = run.config.vtree_time.time(|| crate::vtree::build_vtree_with_components(work, spec, ctx));
+    let built = run.config.work.time_vtree(|| crate::vtree::build_vtree_with_components(work, spec, ctx));
     Some(CountVtree::over(crate::vtree::built_or_give_up(built)?.bind(run), show))
 }
 
