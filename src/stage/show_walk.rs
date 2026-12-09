@@ -546,7 +546,7 @@ fn extension_census(tag: &str, work: &CnfFormula, is_show: &[bool], deadline: Op
     }
     let show: Vec<i32> = (1..=n).filter(|&v| used[v] && is_show[v]).map(|v| v as i32).collect();
     let hidden: Vec<i32> = (1..=n).filter(|&v| used[v] && !is_show[v]).map(|v| v as i32).collect();
-    let signed = |solver: &CaDiCal, v: i32| if solver.val(v) > 0 { v } else { -v };
+    let signed = |solver: &mut CaDiCal, v: i32| if solver.val(v) > 0 { v } else { -v };
     let mut next = n as i32;
     let (mut sampled, mut one, mut max, mut capped, mut sum) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut ended = "all";
@@ -563,15 +563,16 @@ fn extension_census(tag: &str, work: &CnfFormula, is_show: &[bool], deadline: Op
                 break;
             }
         }
-        let sigma: Vec<i32> = show.iter().map(|&v| signed(&solver, v)).collect();
+        let sigma: Vec<i32> = show.iter().map(|&v| signed(&mut solver, v)).collect();
         next += 1;
         let act = next;
         let mut count = 1;
         while count < STOP {
             // Block this hidden assignment while `act` holds.
+            let model: Vec<i32> = hidden.iter().map(|&v| signed(&mut solver, v)).collect();
             solver.add(-act);
-            for &v in &hidden {
-                solver.add(-signed(&solver, v));
+            for l in model {
+                solver.add(-l);
             }
             solver.add(0);
             solver.assume(act);
