@@ -10,7 +10,7 @@ use std::time::Instant;
 use vitri::cnf::CnfFormula;
 
 use super::Run;
-use super::projected::{CountVtree, Step, count_vtree, projection_step};
+use super::projected::{CountVtree, Step, projection_step};
 use crate::vtree::{VtreeBuild, VtreeOptions};
 use crate::problem::{Problem, ShowSet, Unweighted};
 
@@ -210,15 +210,11 @@ fn pmc_branch_count(
     // tightest wall that applies — the conditioning cascade builds one vtree
     // per branch, so an unbounded build here multiplies across the whole
     // branch set.
-    let CountVtree { built, projected } = count_vtree(
-        run,
-        cformula,
-        super::PORTFOLIO_VTREE_SPEC,
-        &VtreeOptions::by_peak_width()
-            .with_deadline(crate::budget::vtree_deadline(deadline))
-            .with_run_settings(run.config),
-        Some(cshow),
-    )?;
+    let options = VtreeOptions::by_peak_width()
+        .with_deadline(crate::budget::vtree_deadline(deadline))
+        .with_run_settings(run.config);
+    let built = run.tree(cformula, super::PORTFOLIO_VTREE_SPEC, &options)?;
+    let CountVtree { built, projected } = CountVtree::over(built, Some(cshow));
     // The per-branch deadline, armed on the engine around the compile and the
     // count read off it: the compile arms it around itself alone, and the
     // readout after it is cut at it too. A cut branch gives up (`None`), and

@@ -254,9 +254,8 @@ pub(super) fn trivial_residual<D: Domain>(
 /// balance otherwise, on the run's spec and policy; `None` when the
 /// construction failed. On a vitri bundle's run, whose only compile is of the
 /// bundle's formula, it is the bundle's vtree (`Config::bundle_tree`). PWMC's
-/// compile uses it too; the conditioning branches build theirs with
-/// `count_vtree` on vitri's portfolio, from the run's vitri settings and with
-/// no other run policy.
+/// compile uses it too; the conditioning branches build theirs on vitri's
+/// portfolio, from the run's vitri settings and with no other run policy.
 pub(super) fn counting_vtree(
     run: &Run<'_>,
     work: &CnfFormula,
@@ -265,30 +264,9 @@ pub(super) fn counting_vtree(
     if let Some(built) = run.config.bundle_tree() {
         return Some(CountVtree::over(built.clone().bind(run), show));
     }
-    let ctx = if show.is_some() { VtreeOptions::by_peak_width() } else { VtreeOptions::default() };
-    count_vtree(
-        run,
-        work,
-        run.config.vtree_spec(),
-        &ctx.with_deadline(crate::budget::vtree_deadline(run.deadline))
-            .with_run_policy(run.config)
-            .with_implied_clauses(run.config),
-        show,
-    )
-}
-
-/// Build `spec`'s vtree for `work` under `ctx`, with the variables it places,
-/// or `None` when the construction failed. The projected ones are the leaves
-/// outside `show`; none without one.
-pub(super) fn count_vtree(
-    run: &Run<'_>,
-    work: &CnfFormula,
-    spec: &str,
-    ctx: &VtreeOptions,
-    show: Option<&ShowSet>,
-) -> Option<CountVtree> {
-    let built = run.config.work.time_vtree(|| crate::vtree::build_vtree_with_components(work, spec, ctx));
-    Some(CountVtree::over(crate::vtree::built_or_give_up(built)?.bind(run), show))
+    let options = VtreeOptions { peak_active: show.is_some(), ..run.tree_options(run.deadline) };
+    let built = run.tree(work, run.config.vtree_spec(), &options.with_implied_clauses(run.config))?;
+    Some(CountVtree::over(built, show))
 }
 
 /// The counting vtree and the variables it places.
@@ -302,7 +280,7 @@ pub(super) struct CountVtree {
 
 impl CountVtree {
     /// The bound trees of `built`, with the leaves outside `show`.
-    fn over(built: crate::vtree::VtreeBuild, show: Option<&ShowSet>) -> Self {
+    pub(super) fn over(built: crate::vtree::VtreeBuild, show: Option<&ShowSet>) -> Self {
         let projected = show.map_or_else(Vec::new, |show| {
             built
                 .root

@@ -1,7 +1,6 @@
 //! What the plain compile and the model count share around one compile: why
 //! it stopped ([`Stopped`]), the compile under panic isolation
-//! ([`compiled`]), a tree built for a later compile ([`built_on`]), and the
-//! bisection retry after a first compile that stopped
+//! ([`compiled`]), and the bisection retry after a first compile that stopped
 //! ([`retry_on_bisection`]).
 
 use std::time::Instant;
@@ -11,9 +10,9 @@ use tididi::limits::LevelRefusal;
 use vitri::cnf::CnfFormula;
 
 use crate::Error;
-use crate::budget::{deadline_passed, vtree_deadline};
+use crate::budget::deadline_passed;
 use crate::compile::{GiveUp, release_failed_compile};
-use crate::vtree::{VtreeBuild, VtreeOptions, build_vtree_with_components, built_or_give_up};
+use crate::vtree::VtreeBuild;
 
 use super::{RETRY_VTREE_SPEC, Run, bisect_retry_applies, isolated};
 
@@ -115,21 +114,6 @@ pub(super) fn compiled<T>(
     }
 }
 
-/// The tree for `formula` on the construction `spec`, built under the run's
-/// policy, timed in the run's construction time and bound to its engine;
-/// `None` when the construction fails, as [`built_or_give_up`] reads it.
-///
-/// `deadline` is the wall the compile on the tree will run against, and the
-/// construction respects it too: a compile that spends its window building
-/// a tree defeats the window it was given.
-pub(super) fn built_on(run: &Run<'_>, formula: &CnfFormula, spec: &str, deadline: Option<Instant>) -> Option<VtreeBuild> {
-    let options = VtreeOptions::default()
-        .with_deadline(vtree_deadline(deadline))
-        .with_run_policy(run.config);
-    let built = run.config.work.time_vtree(|| build_vtree_with_components(formula, spec, &options));
-    Some(built_or_give_up(built)?.bind(run))
-}
-
 /// The bisection retry's tree for `formula`, after its first compile on the
 /// portfolio's `pick` stopped (`first`), built within `until`, the wall the
 /// retry will compile against. The plain compile and the model count both
@@ -166,7 +150,7 @@ pub(super) fn retry_on_bisection(
             |until| format!("{}s left", until.saturating_duration_since(Instant::now()).as_secs()),
         ),
     );
-    built_on(run, formula, RETRY_VTREE_SPEC, until).ok_or_else(|| Stopped::not_started(run))
+    run.tree(formula, RETRY_VTREE_SPEC, &run.tree_options(until)).ok_or_else(|| Stopped::not_started(run))
 }
 
 #[cfg(test)]

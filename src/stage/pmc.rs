@@ -17,7 +17,6 @@ use super::projected::{
     run_projected_bundle, run_stages, trivial_residual,
 };
 use super::structured_count::{ShatterCfg, detect_shatter, structured_count_with};
-use crate::vtree::VtreeOptions;
 use crate::enumeration::{EnumLimits, Models, allsat_share_ms, constrained_show_count};
 use crate::frontend::record::Outcome;
 use crate::output::Projected;
@@ -88,9 +87,7 @@ fn structured_shatter(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unwe
     // Absolute construction budget shared by every shatter component (derived
     // once, outside the per-component closure — a fresh budget per component
     // would leave the total unbounded).
-    let vtree_ctx = VtreeOptions::default()
-        .with_deadline(crate::budget::vtree_deadline(run.deadline))
-        .with_run_policy(run.config);
+    let vtree_ctx = run.tree_options(run.deadline);
     let total = structured_count_with(run.eng, run.compile, &plan, |f| {
         // The structured counter's callback consumes one root, not a component
         // plan. Request that exact Whole construction at vitri's boundary

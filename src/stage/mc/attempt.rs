@@ -20,7 +20,7 @@ use super::recovery::Counted;
 use crate::compile::model_count_streaming;
 use crate::frontend::FrontendVtree;
 use crate::stage::Run;
-use crate::stage::attempt::{Stopped, built_on, compiled};
+use crate::stage::attempt::{Stopped, compiled};
 use crate::vtree::{Component, ComponentVtree, VtreeBuild, whole_formula_component};
 
 /// One attempt of a streaming model-count compile: a formula, and its
@@ -104,8 +104,9 @@ pub(super) fn attempt_from_vitri_build(
 /// vtree built up front by vitri, its count lifted by `lift_pow2`: the
 /// unreduced retry's and a cofactor's compiled as it stands, both on vitri's
 /// portfolio with no lift, and the bisection retry's on the kept reduction.
-/// `None` when the construction fails. The tree is [`built_on`] `deadline`,
-/// the wall the attempt will be compiled against.
+/// `None` when the construction fails. The tree is built under
+/// [`Run::tree_options`] for `deadline`, the wall the attempt will be compiled
+/// against.
 pub(super) fn attempt_on(
     run: &Run<'_>,
     formula: &CnfFormula,
@@ -113,7 +114,7 @@ pub(super) fn attempt_on(
     lift_pow2: u32,
     deadline: Option<Instant>,
 ) -> Option<CompileAttempt> {
-    let built = built_on(run, formula, spec, deadline)?;
+    let built = run.tree(formula, spec, &run.tree_options(deadline))?;
     Some(attempt_from_vitri_build(formula.clone(), built, lift_pow2))
 }
 

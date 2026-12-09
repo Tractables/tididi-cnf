@@ -32,7 +32,9 @@ use vitri::cnf::CnfFormula;
 use crate::budget::vtree_deadline;
 use crate::compile::{CompileRun, GiveUp, model_count_streaming};
 use crate::config::Config;
-use crate::vtree::{VtreeOptions, build_vtree, built_or_give_up, spec_family, split_components};
+use crate::vtree::{
+    VtreeBuild, VtreeOptions, build_vtree, build_vtree_with_components, built_or_give_up, spec_family, split_components,
+};
 
 mod attempt;
 mod conditioning;
@@ -113,6 +115,23 @@ pub(crate) struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// The options of a tree the run builds after its frontend's: the run's
+    /// policy ([`VtreeOptions::with_run_policy`]) and the construction
+    /// deadline [`vtree_deadline`] derives from `deadline`, the wall of the
+    /// compile the tree is for, so that building the tree does not spend the
+    /// compile's window.
+    pub(crate) fn tree_options(&self, deadline: Option<Instant>) -> VtreeOptions {
+        VtreeOptions::default().with_deadline(vtree_deadline(deadline)).with_run_policy(self.config)
+    }
+
+    /// The trees for `formula` on the construction `spec` under `options`,
+    /// timed in the run's construction time and bound to its engine; `None`
+    /// when the construction fails, as [`built_or_give_up`] reads it.
+    pub(crate) fn tree(&self, formula: &CnfFormula, spec: &str, options: &VtreeOptions) -> Option<VtreeBuild> {
+        let built = self.config.work.time_vtree(|| build_vtree_with_components(formula, spec, options));
+        Some(built_or_give_up(built)?.bind(self))
+    }
+
     /// Name the portfolio's last winner as the tree the run's main compile
     /// starts on: on stderr, `line` followed by `joiner` and the winner's
     /// spec, or `line` alone when no portfolio ran, and in
@@ -145,9 +164,7 @@ impl Run<'_> {
 /// all and later ones fall back to vitri's last-resort build.
 fn count_streaming(run: &Run<'_>, formula: &CnfFormula, forget: Option<&[VarId]>) -> Result<(BigUint, usize), GiveUp> {
     let components = split_components(formula, run.config.vtree_spec());
-    let options = VtreeOptions::default()
-        .with_deadline(vtree_deadline(run.deadline))
-        .with_run_policy(run.config);
+    let options = run.tree_options(run.deadline);
     let build = |component: &CnfFormula| {
         let spec = if component.num_vars() <= 30 { "minfill-primal" } else { run.config.vtree_spec() };
         built_or_give_up(run.config.work.time_vtree(|| build_vtree(component, spec, &options)))

@@ -13,7 +13,7 @@ use vitri::cnf::CnfFormula;
 use crate::problem::{Problem, Weighted, WeightedCount};
 use crate::frontend::record::Outcome;
 
-use crate::vtree::{VtreeBuild, VtreeOptions};
+use crate::vtree::VtreeBuild;
 use tididi::diagram::{Arithmetic, SignedLog, WeightValue};
 
 use super::{Run, run_isolated};
@@ -48,17 +48,11 @@ fn compile_weighted(
     run_isolated("[wmc] compile", || {
         let built = match prebuilt {
             Some(built) => built,
-            None => crate::vtree::built_or_give_up(run.config.work.time_vtree(|| {
-                crate::vtree::build_vtree_with_components(
-                    &problem.formula,
-                    super::PORTFOLIO_VTREE_SPEC,
-                    &VtreeOptions::default()
-                        .with_deadline(crate::budget::vtree_deadline(deadline))
-                        .with_run_policy(run.config)
-                        .with_implied_clauses(run.config),
-                )
-            }))?
-            .bind(run),
+            None => run.tree(
+                &problem.formula,
+                super::PORTFOLIO_VTREE_SPEC,
+                &run.tree_options(deadline).with_implied_clauses(run.config),
+            )?,
         };
         crate::compile::weighted_count(
             eng,
