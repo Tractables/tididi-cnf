@@ -42,6 +42,7 @@ thread_local! {
     static DIRTY_MIB: Cell<Option<[usize; 4]>> = const { Cell::new(None) };
     static MUZZY_MIB: Cell<Option<[usize; 4]>> = const { Cell::new(None) };
     static PAGE_BYTES: Cell<Option<u64>> = const { Cell::new(None) };
+    static LAST_IN_USE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 #[global_allocator]
@@ -232,10 +233,21 @@ pub(crate) fn mapped_bytes() -> u64 {
 
 /// The address space less the pages held for reuse: what a purge would
 /// leave of [`mapped_bytes`]. The library's memory hook reads it, so the room
-/// it sees does not depend on when the pages go back.
+/// it sees does not depend on when the pages go back. Each reading is kept
+/// for [`last_in_use_bytes`].
 pub(crate) fn in_use_bytes() -> u64 {
     let (m, r) = read_mapped_retained();
-    m.saturating_add(r).saturating_sub(held_since_advance())
+    let in_use = m.saturating_add(r).saturating_sub(held_since_advance());
+    LAST_IN_USE.set(Some(in_use));
+    in_use
+}
+
+/// The last [`in_use_bytes`] reading on this thread, `None` before the first.
+/// A refused apply read its room just before it was refused, while its
+/// buffers were still allocated; the unwind frees them, so a reading taken
+/// after it shows little in use.
+pub(crate) fn last_in_use_bytes() -> Option<u64> {
+    LAST_IN_USE.get()
 }
 
 /// The MIB of `stats.arenas.<i>.<name>` with `i` the merged figure of every

@@ -134,8 +134,8 @@ pub enum GiveUp {
 impl GiveUp {
     /// The one reading of an `OperationError` a compile makes as it gives up:
     /// a refused apply names its limit, the request the allocator refused or
-    /// the level the library priced out, and the memory in use and held, read
-    /// while the compile's diagrams are still alive. `Stopped` is the
+    /// the level the library priced out, the memory in use when the apply last
+    /// read its room, and the memory held. `Stopped` is the
     /// compile's own wall, or an inner budget's expiry riding the same unwind.
     ///
     /// # Panics
@@ -230,12 +230,13 @@ impl std::fmt::Display for GiveUp {
 
 impl std::error::Error for GiveUp {}
 
-/// The process's memory when a compile gave up on a refused apply, read
-/// before its diagrams were dropped.
+/// The process's memory when a compile gave up on a refused apply.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MemoryAtStop {
-    /// The allocator's address space less the pages it holds for reuse: what
-    /// a purge would leave.
+    /// The allocator's address space less the pages it holds for reuse, what
+    /// a purge would leave, when the apply last read its room: the unwind
+    /// frees the apply's buffers, so a reading after it would show little in
+    /// use. Read now if the library never read it.
     pub in_use: u64,
     /// The pages the allocator holds for reuse, which a purge returns.
     pub held: u64,
@@ -246,7 +247,11 @@ pub struct MemoryAtStop {
 impl MemoryAtStop {
     fn read() -> Self {
         let heap = crate::mem::HeapStats::read();
-        MemoryAtStop { in_use: heap.in_use(), held: heap.held, limit: crate::mem::rlimit_as_bytes() }
+        MemoryAtStop {
+            in_use: crate::mem::last_in_use_bytes().unwrap_or_else(|| heap.in_use()),
+            held: heap.held,
+            limit: crate::mem::rlimit_as_bytes(),
+        }
     }
 }
 

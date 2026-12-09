@@ -26,6 +26,11 @@ pub(crate) fn in_use_bytes() -> u64 {
     mapped_bytes()
 }
 
+/// Never kept: there is no limit for a stop line to measure against.
+pub(crate) fn last_in_use_bytes() -> Option<u64> {
+    None
+}
+
 /// The heap counters, with [`mapped_bytes`] as `mapped`. The allocator
 /// reports none of the others, so they read 0.
 #[derive(Clone, Copy)]
