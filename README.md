@@ -30,8 +30,8 @@ without weights, in the format of the Model Counting Competition.
 
 On all 1,400 entries of the 2020–2026 Model Counting Competitions, tididi-cnf
 compiles more of them than any of the BDD, SDD and logic-circuit compilers we
-compared, and as a model counter it counts more than every exact counter of
-the 2026 competition except Ganak, and 66 entries only it counts.
+compared, and as a model counter it counts more than the Ganak and GPMC exact
+counters of the 2026 competition, with 126 entries only it counts.
 
 tididi-cnf is built on the [tididi](https://github.com/Tractables/tididi)
 diagram library and the [vitri](https://github.com/Tractables/vitri) CNF
@@ -42,16 +42,19 @@ which introduced TDDs.
 ## How well does it work?
 
 Every tool runs on all 1,400 track-1 entries of the 2020–2026 Model Counting
-Competitions, 1,153 distinct formulas, with two minutes, one CPU and 60 GiB
-per instance, and tididi-cnf was measured at version 0.1.0. The
+Competitions, 1,153 distinct formulas, with two minutes, one CPU and 30 GiB
+per instance, and tididi-cnf was measured at version 0.2.0. Each comparison
+runs every tool on one machine: a 20-core Xeon E5-2640 v4 server for the
+decision-diagram packages, a 36-core Xeon Gold 5220 server for the
+logic-circuit compilers and the counters. The
 [evaluation](docs/evaluation.md) has the full tables and the method, and the [interactive plots](https://tractables.github.io/tididi-cnf/evaluation/)
 show every run.
 
 ### Compiling, against decision-diagram packages
 
-tididi-cnf compiles **712** of the 1,400 entries, **521** of which no BDD
-or SDD package compiles. The best BDD package, BuDDy, compiles 157, and SDD
-compiles 128 with dynamic vtree search. Every
+tididi-cnf compiles **713** of the 1,400 entries, **533** of which no BDD
+or SDD package compiles. The best BDD package, BuDDy, compiles 150, and SDD
+compiles 118 with dynamic vtree search. Every
 BDD package gets a FORCE variable order, CUDD also with dynamic sifting, and
 SDD starts from a FORCE vtree, all prepared outside the timer
 ([method](docs/evaluation.md#bottom-up-decision-diagram-compilation)).
@@ -63,8 +66,8 @@ SDD starts from a FORCE vtree, all prepared outside the timer
 
 ### Compiling, against logic-circuit compilers
 
-tididi-cnf compiles **712** entries, 134 more than Panini (578) and well ahead
-of D4 (487), GPMC (482) and c2d (387). **160** of them no other compiler
+tididi-cnf compiles **723** entries, 149 more than Panini (574) and well ahead
+of D4 (488), GPMC (470) and c2d (388). **165** of them no other compiler
 finishes; Panini has 36 such entries.
 
 <p align="center">
@@ -74,9 +77,11 @@ finishes; Panini has 36 such entries.
 
 ### Counting, against the exact counters of the 2026 Model Counting Competition
 
-tididi-cnf counts **770** of the 1,400 entries, second to Ganak (792) and
-ahead of D4 (629), GPMC (577) and Cara (517). It is the only counter to count
-**66** of them, more than Ganak's 42.
+The counters are the Ganak and GPMC entries of the 2026 competition, and D4
+and Cara, its other two exact counters, built from their public releases.
+tididi-cnf counts **820** of the 1,400 entries, ahead of Ganak (747), D4
+(587), GPMC (542) and Cara (500). It is the only one of the five to count
+**104** of them; Ganak has 35 such entries and GPMC 8.
 
 <p align="center">
   <img src="docs/evaluation/cactus-2020-2026-120s.svg" width="760"
@@ -86,9 +91,9 @@ ahead of D4 (629), GPMC (577) and Cara (517). It is the only counter to count
 <details>
 <summary>One hour per instance</summary>
 
-With an hour each on the 100 private instances of 2026, tididi-cnf counts 61,
-Ganak and D4 62, Cara 58 and GPMC 54. Two of them only tididi-cnf counts, one
-only Cara, and none only Ganak or D4.
+On the counters' machine, with an hour and 30 GiB each on the 100 private
+instances of 2026, tididi-cnf and D4 count 63, Ganak 62, Cara 56 and GPMC 55.
+Three of them only tididi-cnf counts, and none only one of the others.
 
 <p align="center">
   <img src="docs/evaluation/cactus-3600s.svg" width="760"
