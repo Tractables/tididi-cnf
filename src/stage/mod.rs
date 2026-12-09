@@ -43,6 +43,7 @@ mod mc;
 mod pmc;
 mod projected;
 mod pwmc;
+mod show_walk;
 mod structured_count;
 mod wmc;
 

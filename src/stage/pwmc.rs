@@ -11,16 +11,14 @@ use std::time::Instant;
 use vitri::cnf::CnfFormula;
 
 use super::{Run, run_isolated};
-
-#[path = "pwmc_show_first.rs"]
-mod show_first;
+use super::show_walk::{ShowFunction, show_walk};
 use super::projected::{
     CountVtree, Stage, Step, Trace, counting_vtree, enumerate_show, projected_arjun_budget_ms, projection_step,
     run_projected_bundle, run_stages, trivial_residual,
 };
 use crate::frontend::record::Outcome;
 use crate::problem::WeightedCount;
-use crate::enumeration::{EnumLimits, WeightedModels, allsat_share_ms};
+use crate::enumeration::{EnumLimits, ShowCount, WeightedModels, allsat_share_ms, show_count};
 use crate::output::Projected;
 use crate::problem::{Domain, Problem, ShowSet, Weighted, problem_show};
 
@@ -114,15 +112,20 @@ fn pwmc_show_enum_fastpath(
             (allsat_wall_ms, model_budget_override, false)
         }
     };
-    if crate::enumeration::no_enum() {
-        // `TIDIDI_NO_ENUM=showfirst` puts the show-first diagram in the
-        // enumeration's place, on its wall.
-        if std::env::var("TIDIDI_NO_ENUM").is_ok_and(|v| v == "showfirst") {
+    match show_count() {
+        ShowCount::Enumerate => {}
+        ShowCount::Off => return None,
+        ShowCount::Walk => {
             let wall = Instant::now() + std::time::Duration::from_millis(allsat_wall_ms);
             let wall = run.deadline.map_or(wall, |deadline| deadline.min(wall));
-            return show_first::pwmc_show_first(run, formula, show?, weights, wall);
+            let show = show?;
+            let walked = run.config.vtree_time.budgeted(|| show_walk(run, "[pwmc]", formula, show, wall))?;
+            return match walked {
+                ShowFunction::Diagram(compiled) => evaluate_weighted_diagram(run.eng, &compiled, weights),
+                ShowFunction::NoShow { satisfiable: true } => Some(WeightedCount::Satisfiable(One::one())),
+                ShowFunction::NoShow { satisfiable: false } => Some(WeightedCount::Unsatisfiable),
+            };
         }
-        return None;
     }
     let limits = EnumLimits { allsat_wall_ms, model_budget_override, skip_near_full: false, deadline: run.deadline };
     let work = &run.config.work;

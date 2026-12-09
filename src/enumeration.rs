@@ -700,12 +700,23 @@ fn feasible_fraction_estimate(formula: &CnfFormula, split: &ShowSplit) -> Option
 /// in seconds while its compile times out, still reaches the enumeration.
 pub(crate) const MAX_ENUM_SHOW: usize = 1024;
 
-/// Census arm: every count by model enumeration is skipped (mc
-/// enumerate-first and support enumeration, pmc and pwmc show enumeration).
-/// Read from `TIDIDI_NO_ENUM` (set: skip), so one build serves both arms.
-pub(crate) fn no_enum() -> bool {
-    static NO_ENUM: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("TIDIDI_NO_ENUM").is_some());
-    *NO_ENUM
+/// What counts the show set in pmc and pwmc where the enumeration stands,
+/// read once from `TIDIDI_NO_ENUM`: unset, the enumeration; `walk`, the
+/// show-set walk; any other value, nothing (the census arm).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShowCount {
+    Enumerate,
+    Walk,
+    Off,
+}
+
+pub(crate) fn show_count() -> ShowCount {
+    static ARM: std::sync::LazyLock<ShowCount> = std::sync::LazyLock::new(|| match std::env::var("TIDIDI_NO_ENUM") {
+        Err(_) => ShowCount::Enumerate,
+        Ok(v) if v == "walk" => ShowCount::Walk,
+        Ok(_) => ShowCount::Off,
+    });
+    *ARM
 }
 
 /// The bounds on [`show_enum_fastpath`]'s AllSAT run.

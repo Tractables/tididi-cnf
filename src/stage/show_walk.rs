@@ -16,16 +16,14 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use num_rational::BigRational;
 use tididi::diagram::Tdd;
 use tididi::vtree::{Home, VarId, Vtree};
 use vitri::cnf::CnfFormula;
 use vitri::sat::{CaDiCal, Status};
 
-use super::super::run_isolated;
-use super::{LiteralWeights, evaluate_weighted_diagram};
-use crate::problem::{ShowSet, WeightedCount};
-use crate::stage::Run;
+use super::{Run, run_isolated};
+use crate::compile::Compiled;
+use crate::problem::ShowSet;
 
 /// Literal `l` (DIMACS) as an index into per-literal arrays.
 fn lit_index(l: i32) -> usize {
@@ -367,15 +365,22 @@ impl Walk<'_> {
     }
 }
 
-/// The weighted projected count of `work` onto `show`, read from the diagram
-/// of its projected function. `None` when `wall` passes or the solver stops.
-pub(super) fn pwmc_show_first(
+/// What the walk found: the projected function, or, when no show variable is
+/// left, whether the formula has a model.
+pub(super) enum ShowFunction {
+    Diagram(Compiled),
+    NoShow { satisfiable: bool },
+}
+
+/// The projected function of `work` onto `show`, built by the walk. `None`
+/// when `wall` passes or the solver stops.
+pub(super) fn show_walk(
     run: &Run<'_>,
+    tag: &str,
     work: &CnfFormula,
     show: &ShowSet,
-    weights: &LiteralWeights,
     wall: Instant,
-) -> Option<WeightedCount<BigRational>> {
+) -> Option<ShowFunction> {
     let started = Instant::now();
     let eng = run.eng;
     let n = work.num_vars() as usize;
@@ -430,8 +435,8 @@ pub(super) fn pwmc_show_first(
     if order.is_empty() {
         crate::formula::add_clauses_to_solver(&mut solver, work);
         return match solver.solve() {
-            Status::Satisfiable => Some(WeightedCount::Satisfiable(num_traits::One::one())),
-            Status::Unsatisfiable => Some(WeightedCount::Unsatisfiable),
+            Status::Satisfiable => Some(ShowFunction::NoShow { satisfiable: true }),
+            Status::Unsatisfiable => Some(ShowFunction::NoShow { satisfiable: false }),
             Status::Unknown => None,
         };
     }
@@ -485,7 +490,7 @@ pub(super) fn pwmc_show_first(
         epoch: 0,
         stats: Stats::default(),
     };
-    let diagram = run_isolated("[pwmc] show-first", || {
+    let diagram = run_isolated(format!("{tag} show walk"), || {
         let units: Vec<i32> = walk.clauses.iter().filter(|c| c.len() == 1).map(|c| c[0]).collect();
         for l in units {
             match walk.value(l) {
@@ -506,7 +511,7 @@ pub(super) fn pwmc_show_first(
         None => ("-".into(), "-".into()),
     };
     eprintln!(
-        "[pwmc] show-first: show {}, vars {n}, clauses {}, feasible {feasible}, SAT calls {}, refuted {}, \
+        "{tag} show walk: show {}, vars {n}, clauses {}, feasible {feasible}, SAT calls {}, refuted {}, \
          mean cube {:.1}, walk nodes {}, shared {}, tops {}, max components {}, \
          diagram nodes {nodes}, total {} ms, {}",
         order.len(), walk.clauses.len(), s.calls, s.refuted,
@@ -514,6 +519,88 @@ pub(super) fn pwmc_show_first(
         s.nodes, s.hits, s.tops, s.max_components, started.elapsed().as_millis(),
         if diagram.is_some() { "answered" } else { "stopped" },
     );
-    let compiled = crate::compile::Compiled { diagram: diagram?, forgotten: 0, peak_pairs: 0 };
-    evaluate_weighted_diagram(eng, &compiled, weights)
+    let diagram = diagram?;
+    if std::env::var_os("TIDIDI_WALK_EXT").is_some() {
+        extension_census(tag, work, &walk.is_show, run.deadline);
+    }
+    Some(ShowFunction::Diagram(Compiled { diagram, forgotten: 0, peak_pairs: 0 }))
+}
+
+/// Diagnostic (`TIDIDI_WALK_EXT`): the hidden extensions of the feasible show
+/// assignments. For up to 256 of them, in the order the solver finds them,
+/// counts the models of `work` that agree with the assignment on the show
+/// variables and differ on the hidden ones, up to 17, and logs how many have
+/// exactly one and the largest count.
+fn extension_census(tag: &str, work: &CnfFormula, is_show: &[bool], deadline: Option<Instant>) {
+    const SAMPLE: usize = 256;
+    const STOP: usize = 17;
+    let started = Instant::now();
+    let Some(mut solver) = CaDiCal::new() else { return };
+    crate::formula::add_clauses_to_solver(&mut solver, work);
+    let n = work.num_vars() as usize;
+    let mut used = vec![false; n + 1];
+    for clause in work.clauses() {
+        for lit in &clause.literals {
+            used[lit.var.get() as usize] = true;
+        }
+    }
+    let show: Vec<i32> = (1..=n).filter(|&v| used[v] && is_show[v]).map(|v| v as i32).collect();
+    let hidden: Vec<i32> = (1..=n).filter(|&v| used[v] && !is_show[v]).map(|v| v as i32).collect();
+    let signed = |solver: &CaDiCal, v: i32| if solver.val(v) > 0 { v } else { -v };
+    let mut next = n as i32;
+    let (mut sampled, mut one, mut max, mut capped, mut sum) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut ended = "all";
+    while sampled < SAMPLE {
+        if deadline.is_some_and(|d| Instant::now() > d) {
+            ended = "deadline";
+            break;
+        }
+        match solver.solve() {
+            Status::Satisfiable => {}
+            Status::Unsatisfiable => break,
+            Status::Unknown => {
+                ended = "solver stopped";
+                break;
+            }
+        }
+        let sigma: Vec<i32> = show.iter().map(|&v| signed(&solver, v)).collect();
+        next += 1;
+        let act = next;
+        let mut count = 1;
+        while count < STOP {
+            // Block this hidden assignment while `act` holds.
+            solver.add(-act);
+            for &v in &hidden {
+                solver.add(-signed(&solver, v));
+            }
+            solver.add(0);
+            solver.assume(act);
+            for &l in &sigma {
+                solver.assume(l);
+            }
+            if !matches!(solver.solve(), Status::Satisfiable) {
+                break;
+            }
+            count += 1;
+        }
+        solver.add(-act);
+        solver.add(0);
+        for &l in &sigma {
+            solver.add(-l);
+        }
+        solver.add(0);
+        sampled += 1;
+        one += usize::from(count == 1);
+        capped += usize::from(count == STOP);
+        max = max.max(count);
+        sum += count;
+        if sampled == SAMPLE {
+            ended = "sample full";
+        }
+    }
+    eprintln!(
+        "{tag} ext: show {}, hidden {}, sampled {sampled} ({ended}), one {one}, over 16 {capped}, max {max}, \
+         mean {:.2}, {} ms",
+        show.len(), hidden.len(), sum as f64 / sampled.max(1) as f64, started.elapsed().as_millis(),
+    );
 }

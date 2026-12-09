@@ -6,7 +6,7 @@
 //! share of the time limit, fails, and before one last compile on the time
 //! left.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use vitri::cnf::CnfFormula;
 
@@ -16,8 +16,10 @@ use super::projected::{
     CountVtree, Stage, Step, Trace, counting_vtree, enumerate_show, projected_arjun_budget_ms, projection_step,
     run_projected_bundle, run_stages, trivial_residual,
 };
+use super::show_walk::{ShowFunction, show_walk};
 use super::structured_count::{ShatterCfg, detect_shatter, structured_count_with};
-use crate::enumeration::{EnumLimits, Models, allsat_share_ms, constrained_show_count};
+use crate::vtree::VtreeOptions;
+use crate::enumeration::{EnumLimits, Models, ShowCount, allsat_share_ms, constrained_show_count, show_count};
 use crate::frontend::record::Outcome;
 use crate::output::Projected;
 use crate::problem::{Problem, ShowSet, Unweighted};
@@ -31,7 +33,7 @@ use crate::problem::{Problem, ShowSet, Unweighted};
 /// answers after an enumeration its model cap stopped.
 fn small_show_gate(formula: &CnfFormula, show: &ShowSet) -> bool {
     const SMALL_SHOW_MAX: usize = 32;
-    if crate::enumeration::no_enum() {
+    if show_count() != ShowCount::Enumerate {
         return false;
     }
     let cs = constrained_show_count(formula, show);
@@ -146,8 +148,20 @@ fn enumerate(run: &Run<'_>, problem: &Problem<Unweighted>, small_show: bool) -> 
     let Some(show) = &problem.show else {
         return Step::Decline;
     };
-    if crate::enumeration::no_enum() {
-        return Step::Decline;
+    match show_count() {
+        ShowCount::Enumerate => {}
+        ShowCount::Off => return Step::Decline,
+        ShowCount::Walk => {
+            let wall = Instant::now() + Duration::from_millis(allsat_share_ms(run.config.time_limit_ms, 0.5));
+            let wall = run.deadline.map_or(wall, |deadline| deadline.min(wall));
+            let walked = run.config.vtree_time.budgeted(|| show_walk(run, "[pmc]", &problem.formula, show, wall));
+            let count = match walked {
+                Some(ShowFunction::Diagram(compiled)) => compiled.projected_count(run.eng).ok(),
+                Some(ShowFunction::NoShow { satisfiable }) => Some(num_bigint::BigUint::from(u8::from(satisfiable))),
+                None => None,
+            };
+            return count.map_or(Step::Decline, Step::Answer);
+        }
     }
     // The AllSAT wall is half the run's time limit, ~90% behind the
     // small-show gate (Arjun skipped): the compile fallback cannot solve
