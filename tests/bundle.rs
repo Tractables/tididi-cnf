@@ -32,12 +32,10 @@ fn answer(input: impl Into<tididi_cnf::Input>, mode: Mode) -> Answer {
     count(input, Some(mode), &Limits::default()).unwrap()
 }
 
-/// Whether two counts are the same, up to rounding when either is in the log
-/// domain: a weighted count with a negative weight is exact where a compile
-/// answers it and in the log domain where preprocessing resolves it.
+/// Whether two counts are the same, a log-domain one up to rounding.
 fn same(a: &Count, b: &Count) -> bool {
     match (a, b) {
-        (Count::Log(_), _) | (_, Count::Log(_)) => (a.to_f64() - b.to_f64()).abs() <= 1e-9 * b.to_f64().abs().max(1.0),
+        (Count::Log(_), Count::Log(_)) => (a.to_f64() - b.to_f64()).abs() <= 1e-9 * b.to_f64().abs().max(1.0),
         _ => a == b,
     }
 }

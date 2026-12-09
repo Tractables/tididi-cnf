@@ -6,8 +6,7 @@
 //! evidence or weights change. The same compiler is a model counter: it
 //! answers the model count, the weighted model count and their projections
 //! onto a set of variables, the model count and the projected counts exactly,
-//! the weighted model count in a bounded-precision log domain unless a weight
-//! is negative, then exactly too. It preprocesses
+//! the weighted model count in a bounded-precision log domain. It preprocesses
 //! the formula, chooses a vtree for what is left and compiles it bottom-up,
 //! with fallbacks when a compile runs out of time or memory. It is the library
 //! behind the `tididi` binary, and [`count`] makes the binary's whole run on

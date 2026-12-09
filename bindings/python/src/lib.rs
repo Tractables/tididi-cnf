@@ -120,8 +120,8 @@ impl Answer {
     /// The count, over every variable the formula declares, or over the
     /// `c p show` variables on the projected modes: an exact `int` for
     /// `"compile"`, `"mc"` and `"pmc"`, an exact `fractions.Fraction` for
-    /// `"pwmc"` and for `"wmc"` with a negative weight, and otherwise a `float`
-    /// for `"wmc"`, which counts in a bounded-precision log domain.
+    /// `"pwmc"`, and a `float` for `"wmc"`, which counts in a bounded-precision
+    /// log domain.
     #[getter]
     fn count<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         match &self.count {

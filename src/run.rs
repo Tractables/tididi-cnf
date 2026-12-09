@@ -82,14 +82,12 @@ pub enum Count {
     /// An exact integer: the model count ([`Mode::Mc`], [`Mode::Compile`]) and
     /// the projected model count ([`Mode::Pmc`]).
     Integer(BigUint),
-    /// An exact rational: the projected weighted count ([`Mode::Pwmc`]), and
-    /// the weighted count ([`Mode::Wmc`]) of a formula with a negative weight,
-    /// whose terms can cancel below any bounded precision.
+    /// An exact rational: the projected weighted count ([`Mode::Pwmc`]).
     Rational(BigRational),
     /// A value in the bounded-precision log domain, its sign and the natural
-    /// log of its magnitude: the weighted count ([`Mode::Wmc`]) when no weight
-    /// is negative, which stays in that domain because exact rationals grow
-    /// without bound on large instances.
+    /// log of its magnitude: the weighted count ([`Mode::Wmc`]), which stays in
+    /// that domain because exact rationals grow without bound on large
+    /// instances.
     Log(SignedLog),
 }
 

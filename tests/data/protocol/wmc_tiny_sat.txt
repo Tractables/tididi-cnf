@@ -6,8 +6,8 @@ weighted count: 3.2999999999999985e0
 --- stderr
 [input] reading tests/data/wmc_header_tiny_sat.cnf
 [input] 3 variables, 1 clauses
+[wmc] arithmetic: log (bounded)
 [wmc] preprocessing: simplify=Some(Ran) arjun=Some(Skipped(NotRequested)); <t>; 3v/1c reduced
 [wmc] arjun: no usable reduction — skipped
 [wmc] arjun: no answer; compiling the simplified formula on the reserved time
-[wmc] arithmetic: log (bounded)
 [wmc] compile: counted in <t>

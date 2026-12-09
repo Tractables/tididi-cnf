@@ -18,17 +18,15 @@ to test a change.
 ## The domain
 
 Each weighted mode fixes its domain: WMC counts in `Arithmetic::SignedLog`
-when no weight is negative (the answer carries a tolerance, and log arithmetic
-avoids the digit growth of exact rationals) and in exact rationals when one is,
-since terms of opposite sign can cancel below any bounded precision (the
-function `arithmetic` in `src/stage/wmc.rs`); PWMC evaluates in exact
-rationals (the answer must be exact). A run is PWMC when it
+(the answer carries a tolerance, and log arithmetic avoids the digit growth of
+exact rationals; the constant `ARITHMETIC` in `src/stage/wmc.rs`), and PWMC
+evaluates in exact rationals (the answer must be exact). A run is PWMC when it
 is weighted and projected, however the projection was requested: `c t pwmc`,
 `--mode pwmc`, or a `c p show` line. A weighted compile takes the domain with
 its weights, in `compile::Output::WeightedCount`, so a library caller chooses
 it there.
 
-Each weighted compile prints `[<mode>] arithmetic: exact rational` or
+The run prints `[<mode>] arithmetic: exact rational` or
 `… log (bounded)` on stderr. In the log domain the library skips pair fusion,
 duplicate-run scaling and the equal-weight leaf ref rewrite, since `SignedLog`
 equality is bit equality and log addition depends on order. A WMC run
