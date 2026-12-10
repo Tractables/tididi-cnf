@@ -7,6 +7,8 @@
 use num_rational::BigRational;
 use num_traits::One;
 use std::time::Instant;
+use tididi::diagram::{EvalAlgebra, LeafLabel, RationalWeights};
+use tididi::vtree::VarId;
 
 use vitri::cnf::CnfFormula;
 
@@ -86,7 +88,7 @@ fn walk_weighted(
     }
     let show = show?;
     match run.config.work.budgeted(|| show_walk(run, "[pwmc]", formula, show, wall))? {
-        ShowFunction::Diagram(compiled) => evaluate_weighted_diagram(run.eng, &compiled, weights),
+        ShowFunction::Diagram(compiled) => evaluate_weighted_diagram(run.eng, &compiled, weights, run.deadline),
         ShowFunction::NoShow { satisfiable: true } => Some(WeightedCount::Satisfiable(One::one())),
         ShowFunction::NoShow { satisfiable: false } => Some(WeightedCount::Unsatisfiable),
     }
@@ -142,7 +144,7 @@ fn pwmc_compile_evaluate(
             run.compile,
         ))?;
         let compile_ms = clock.compile_ms(0);
-        let value = evaluate_weighted_diagram(eng, &compiled, weights)?;
+        let value = evaluate_weighted_diagram(eng, &compiled, weights, run.deadline)?;
         trace.print_compile("[pwmc]", work, vtree_ms, compile_ms, projected_in_vtree.len(), show.map_or(0, ShowSet::len));
         Some(value)
     })
@@ -150,11 +152,13 @@ fn pwmc_compile_evaluate(
 
 /// Fold `compiled` under `weights`: the diagram says whether `work` has a model
 /// (since a zero or cancelling weight makes a satisfiable formula weigh zero),
-/// and each forgotten variable divides the fold by 2.
+/// and each forgotten variable divides the fold by 2. `None` once `deadline`
+/// passes.
 fn evaluate_weighted_diagram(
     eng: &tididi::Engine,
     compiled: &crate::compile::Compiled,
     weights: &LiteralWeights,
+    deadline: Option<Instant>,
 ) -> Option<WeightedCount<BigRational>> {
     use num_bigint::BigInt;
 
@@ -162,11 +166,52 @@ fn evaluate_weighted_diagram(
     if !eng.is_sat(g).ok()? {
         return Some(WeightedCount::Unsatisfiable);
     }
-    let sr = crate::convert::rational_weight_algebra(weights);
+    let sr = UntilDeadline { weights: crate::convert::rational_weight_algebra(weights), deadline };
     let value = eng.evaluate(g, &sr).ok()?;
+    if crate::budget::deadline_passed(deadline) {
+        return None;
+    }
     Some(WeightedCount::Satisfiable(
         value / BigRational::from_integer(BigInt::from(1) << compiled.forgotten),
     ))
+}
+
+/// Rational weights whose sums and products are zero once `deadline` has
+/// passed. The engine reads the deadline only every many thousand pairs, and
+/// on exact rationals a pair can cost milliseconds, so the fold tests it at
+/// each operation; the caller discards a value folded past it.
+struct UntilDeadline {
+    weights: RationalWeights,
+    deadline: Option<Instant>,
+}
+
+impl EvalAlgebra for UntilDeadline {
+    type Value = BigRational;
+
+    fn zero(&self) -> BigRational {
+        self.weights.zero()
+    }
+
+    fn one(&self) -> BigRational {
+        self.weights.one()
+    }
+
+    fn leaf(&self, var: VarId, label: LeafLabel) -> BigRational {
+        self.weights.leaf(var, label)
+    }
+
+    fn add_assign(&self, acc: &mut BigRational, other: &BigRational) {
+        if !crate::budget::deadline_passed(self.deadline) {
+            self.weights.add_assign(acc, other);
+        }
+    }
+
+    fn mul(&self, a: &BigRational, b: &BigRational) -> BigRational {
+        if crate::budget::deadline_passed(self.deadline) {
+            return self.weights.zero();
+        }
+        self.weights.mul(a, b)
+    }
 }
 
 /// Solve a single independent component's PWMC standalone: a bounded walk

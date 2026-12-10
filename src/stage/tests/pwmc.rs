@@ -34,3 +34,28 @@ fn pwmc_preprocess_uses_the_callers_exact_arjun_window_once() {
     assert!(!config.stages.arjun);
     assert!(config.stages.simplify, "the rest of preprocessing stays on");
 }
+
+/// The fold of `x1 ∨ ¬x2` weighs 7/9 when each positive literal weighs 2/3,
+/// and gives no value once the deadline has passed.
+#[test]
+fn weighted_fold_stops_at_the_deadline() {
+    use num_rational::BigRational;
+    use tididi::Literal;
+    use tididi::vtree::{Home, VarId};
+
+    let eng = &tididi::Engine::new();
+    let vtree = Home::new(tididi::vtree::Vtree::balanced(2));
+    let diagram = eng.clause(&vtree, [Literal::pos(VarId(1)), Literal::neg(VarId(2))]).unwrap();
+    let compiled = crate::compile::Compiled { diagram, forgotten: 0, peak_pairs: 0 };
+    let third = BigRational::new(1.into(), 3.into());
+    let weights = vec![(third.clone(), &third + &third); 3];
+
+    match super::evaluate_weighted_diagram(eng, &compiled, &weights, None) {
+        Some(crate::problem::WeightedCount::Satisfiable(value)) => {
+            assert_eq!(value, BigRational::new(7.into(), 9.into()));
+        }
+        _ => panic!("a satisfiable clause has a weighted count"),
+    }
+    let spent = Some(Instant::now() - Duration::from_millis(1));
+    assert!(super::evaluate_weighted_diagram(eng, &compiled, &weights, spent).is_none());
+}
