@@ -442,6 +442,10 @@ impl Walk<'_> {
         self.wall = wall;
         let started = Instant::now();
         let label = format!("{} show walk", self.tag);
+        // The wall also stops an engine operation under way, not only the
+        // next node: one apply can otherwise run on to the run's deadline.
+        let eng = self.eng;
+        let wall_scope = crate::budget::deadline_scope(eng, Some(wall));
         let diagram = super::isolated(label, || {
             match self.root {
                 Some(false) => return Some(self.eng.zero(&self.home)),
@@ -457,7 +461,12 @@ impl Walk<'_> {
             let all: Vec<u32> = (0..self.clauses.len() as u32).collect();
             self.conjoin(&all, 0)
         });
+        drop(wall_scope);
         self.spent += started.elapsed();
+        // An operation the wall stopped is a walk stopped at its wall.
+        if Instant::now() >= self.wall {
+            self.gave_up = None;
+        }
         let diagram = diagram.unwrap_or_else(|panic| {
             self.gave_up = Some(format!("panicked: {panic}"));
             None
