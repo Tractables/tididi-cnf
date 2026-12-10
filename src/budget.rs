@@ -127,7 +127,7 @@ pub(crate) fn preprocess_clock(time_limit_ms: Option<u64>) -> vitri::config::Pre
 
 /// `base` with the time fields of a vitri request in a run limited to
 /// `time_limit_ms`: the limit as the declared budget, which sizes vitri's
-/// effort and its learned tree; the construction's work budget
+/// Arjun share and its learned tree; the construction's work budget
 /// ([`construction_budget`]); the work clock ([`preprocess_clock`]); and
 /// `deadline`, which only stops the request when it passes. Every request
 /// that preprocesses or builds a tree is made here, so a tree built after the
