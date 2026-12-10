@@ -216,7 +216,6 @@ mod cli;
 mod config;
 mod convert;
 mod driver;
-mod enumeration;
 mod error;
 mod formula;
 mod frontend;

@@ -243,7 +243,7 @@ pub(super) fn condition_on_show(
     if show.is_empty() {
         return None;
     }
-    let depth_cap = 12.min(crate::enumeration::constrained_show_count(work, show));
+    let depth_cap = 12.min(constrained_show_count(work, show));
     let cfg = ConditioningLimits {
         min_depth: 4.min(depth_cap),
         depth_cap,
@@ -252,6 +252,12 @@ pub(super) fn condition_on_show(
         deadline: run.deadline,
     };
     condition_and_count(run, work, show, 0, &cfg)
+}
+
+/// How many of `show`'s variables occur in some clause of `formula`.
+fn constrained_show_count(formula: &CnfFormula, show: &ShowSet) -> usize {
+    let occurrences = crate::formula::occurrence_counts(formula, 0);
+    show.iter_vars().filter(|v| occurrences.get(v.idx()).is_some_and(|&n| n > 0)).count()
 }
 
 #[cfg(test)]

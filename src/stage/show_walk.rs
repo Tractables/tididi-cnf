@@ -12,6 +12,9 @@
 //! need are dropped. The walk decides the cube's literals first; a component
 //! with no unassigned variable in the cube is ⊤, and a SAT call is made only
 //! where the decisions contradict the cube at hand. A refuted node is ⊥.
+//!
+//! The memo is a cache and is emptied when the run's footprint reaches its
+//! memory line ([`crate::mem::footprint_near_limit`]).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -21,7 +24,7 @@ use tididi::vtree::{Home, VarId, Vtree};
 use vitri::cnf::CnfFormula;
 use vitri::sat::{CaDiCal, Status};
 
-use super::{Run, run_isolated};
+use super::Run;
 use crate::compile::Compiled;
 use crate::problem::ShowSet;
 
@@ -61,12 +64,23 @@ struct Stats {
     tops: u64,
     cube_sum: u64,
     max_components: usize,
+    memo_clears: u64,
 }
 
 struct Walk<'a> {
     eng: &'a tididi::Engine,
-    home: &'a Home,
+    home: Home,
+    tag: String,
+    /// When the walk stops.
     wall: Instant,
+    /// Why the walk stopped short of its wall: the solver stopped, the
+    /// engine refused an operation, or the walk panicked.
+    gave_up: Option<String>,
+    /// The root's units refuted the formula, or its first SAT call did.
+    root: Option<bool>,
+    /// Time spent walking.
+    spent: std::time::Duration,
+    show_count: usize,
     is_show: Vec<bool>,
     clauses: Vec<Vec<i32>>,
     occ: Vec<Vec<u32>>,
@@ -92,6 +106,12 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// `result`'s value, or `None` with the engine's refusal kept as the
+    /// reason the walk stopped.
+    fn ok<T, E: std::fmt::Display>(&mut self, result: Result<T, E>) -> Option<T> {
+        result.map_err(|e| self.gave_up = Some(format!("the engine refused an operation: {e}"))).ok()
+    }
+
     fn value(&self, l: i32) -> i8 {
         let v = self.val[l.unsigned_abs() as usize];
         if l > 0 { v } else { -v }
@@ -177,7 +197,10 @@ impl Walk<'_> {
                 self.stats.refuted += 1;
                 return Some(false);
             }
-            Status::Unknown => return None,
+            Status::Unknown => {
+                self.gave_up = Some("the solver stopped".into());
+                return None;
+            }
             Status::Satisfiable => {}
         }
         for v in 1..self.hidden.len() {
@@ -311,7 +334,7 @@ impl Walk<'_> {
         let g = match self.pick(comp) {
             None => {
                 self.stats.tops += 1;
-                self.eng.one(self.home)
+                self.eng.one(&self.home)
             }
             Some(x) => {
                 let first = self.cube[x as usize] > 0;
@@ -327,11 +350,21 @@ impl Walk<'_> {
                     branches[usize::from(value)] = Some(g?);
                 }
                 let [g0, g1] = branches;
-                let pos = self.eng.literal(self.home, x).ok()?;
-                let neg = self.eng.literal(self.home, -x).ok()?;
-                self.eng.or(self.eng.and(pos, g1?).ok()?, self.eng.and(neg, g0?).ok()?).ok()?
+                let eng = self.eng;
+                let pos = self.ok(eng.literal(&self.home, x))?;
+                let neg = self.ok(eng.literal(&self.home, -x))?;
+                let hi = self.ok(eng.and(pos, g1?))?;
+                let lo = self.ok(eng.and(neg, g0?))?;
+                self.ok(eng.or(hi, lo))?
             }
         };
+        // The memo is a cache: past the run's memory line it is emptied, and
+        // the walk builds again what it needs.
+        if crate::mem::footprint_near_limit() {
+            self.memo.clear();
+            self.stats.memo_clears += 1;
+            let _ = crate::mem::purge_all_arenas();
+        }
         self.memo.insert(key, g.clone());
         Some(g)
     }
@@ -340,7 +373,7 @@ impl Walk<'_> {
     /// `comp`, excluding the decided literal itself.
     fn branch(&mut self, comp: &Comp, mark: usize) -> Option<Tdd> {
         if !self.propagate(mark) || !self.node_sat()? {
-            return Some(self.eng.zero(self.home));
+            return Some(self.eng.zero(&self.home));
         }
         self.conjoin(&comp.clauses, mark + 1)
     }
@@ -348,17 +381,19 @@ impl Walk<'_> {
     /// The show literals the trail implied from `from` on, conjoined with the
     /// diagrams of the components of `cls` that have a show variable.
     fn conjoin(&mut self, cls: &[u32], from: usize) -> Option<Tdd> {
-        let mut g = self.eng.one(self.home);
+        let eng = self.eng;
+        let mut g = eng.one(&self.home);
         for k in from..self.trail.len() {
             let l = self.trail[k];
             if self.is_show[l.unsigned_abs() as usize] {
-                g = self.eng.and(g, self.eng.literal(self.home, l).ok()?).ok()?;
+                let lit = self.ok(eng.literal(&self.home, l))?;
+                g = self.ok(eng.and(g, lit))?;
             }
         }
         for sub in self.components(cls) {
             if sub.has_show {
                 let d = self.comp(&sub)?;
-                g = self.eng.and(g, d).ok()?;
+                g = self.ok(eng.and(g, d))?;
             }
         }
         Some(g)
@@ -372,8 +407,15 @@ pub(super) enum ShowFunction {
     NoShow { satisfiable: bool },
 }
 
+/// The wall of a walk that starts now: half the run's time limit, clamped to
+/// 10 s..1800 s (60 s when the run has none), never past the run's wall.
+pub(super) fn walk_wall(run: &Run<'_>) -> Instant {
+    let ms = crate::budget::resolve_scaled(run.config.time_limit_ms, 0.5, 60_000, 10_000, 1_800_000);
+    crate::budget::not_past(Instant::now() + std::time::Duration::from_millis(ms), run.deadline)
+}
+
 /// The projected function of `work` onto `show`, built by the walk. `None`
-/// when `wall` passes or the solver stops.
+/// when `wall` passes first or the walk stops short of it.
 pub(super) fn show_walk(
     run: &Run<'_>,
     tag: &str,
@@ -381,7 +423,79 @@ pub(super) fn show_walk(
     show: &ShowSet,
     wall: Instant,
 ) -> Option<ShowFunction> {
-    let started = Instant::now();
+    match start(run, tag, work, show)? {
+        Start::NoShow { satisfiable } => Some(ShowFunction::NoShow { satisfiable }),
+        Start::Walking(mut walk) => walk.run(wall),
+    }
+}
+
+/// The walk of `work` onto `show`, set up.
+enum Start<'a> {
+    NoShow { satisfiable: bool },
+    Walking(Box<Walk<'a>>),
+}
+
+impl Walk<'_> {
+    /// Walk until `wall`. `None` when the wall passed or the walk stopped
+    /// short of it.
+    fn run(&mut self, wall: Instant) -> Option<ShowFunction> {
+        self.wall = wall;
+        let started = Instant::now();
+        let label = format!("{} show walk", self.tag);
+        let diagram = super::isolated(label, || {
+            match self.root {
+                Some(false) => return Some(self.eng.zero(&self.home)),
+                Some(true) => {}
+                None => {
+                    let sat = self.node_sat()?;
+                    self.root = Some(sat);
+                    if !sat {
+                        return Some(self.eng.zero(&self.home));
+                    }
+                }
+            }
+            let all: Vec<u32> = (0..self.clauses.len() as u32).collect();
+            self.conjoin(&all, 0)
+        });
+        self.spent += started.elapsed();
+        let diagram = diagram.unwrap_or_else(|panic| {
+            self.gave_up = Some(format!("panicked: {panic}"));
+            None
+        });
+        let (tag, show, vars, clauses) = (&self.tag, self.show_count, self.val.len() - 1, self.clauses.len());
+        let Some(diagram) = diagram else {
+            match &self.gave_up {
+                // What a stopped walk did depends on the time it had: only
+                // the formula and the time are printed.
+                None => eprintln!(
+                    "{tag} show walk: show {show}, vars {vars}, clauses {clauses}, stopped at its wall ({}ms)",
+                    self.spent.as_millis()
+                ),
+                Some(why) => eprintln!(
+                    "{tag} show walk: show {show}, vars {vars}, clauses {clauses}, gave up: {why} ({}ms)",
+                    self.spent.as_millis()
+                ),
+            }
+            return None;
+        };
+        let s = &self.stats;
+        let feasible = self.eng.model_count(&diagram).map_or_else(|_| "?".into(), |c| c.to_string());
+        eprintln!(
+            "{tag} show walk: show {show}, vars {vars}, clauses {clauses}, feasible {feasible}, SAT calls {}, \
+             refuted {}, mean cube {:.1}, walk nodes {}, shared {}, tops {}, max components {}, memo cleared {}, \
+             diagram nodes {}, {}ms",
+            s.calls, s.refuted,
+            s.cube_sum as f64 / (s.calls - s.refuted).max(1) as f64,
+            s.nodes, s.hits, s.tops, s.max_components, s.memo_clears, diagram.node_count(), self.spent.as_millis(),
+        );
+        Some(ShowFunction::Diagram(Box::new(Compiled { diagram, forgotten: 0, peak_pairs: 0 })))
+    }
+}
+
+/// The walk of `work` onto `show`, set up: the vtree over the show
+/// variables, the rail solver and the root's units. `None` when the solver
+/// cannot be made or the vtree cannot be built.
+fn start<'a>(run: &Run<'a>, tag: &str, work: &CnfFormula, show: &ShowSet) -> Option<Start<'a>> {
     let eng = run.eng;
     let n = work.num_vars() as usize;
     let mut is_show = vec![false; n + 1];
@@ -435,8 +549,8 @@ pub(super) fn show_walk(
     if order.is_empty() {
         crate::formula::add_clauses_to_solver(&mut solver, work);
         return match solver.solve() {
-            Status::Satisfiable => Some(ShowFunction::NoShow { satisfiable: true }),
-            Status::Unsatisfiable => Some(ShowFunction::NoShow { satisfiable: false }),
+            Status::Satisfiable => Some(Start::NoShow { satisfiable: true }),
+            Status::Unsatisfiable => Some(Start::NoShow { satisfiable: false }),
             Status::Unknown => None,
         };
     }
@@ -471,8 +585,13 @@ pub(super) fn show_walk(
     }
     let mut walk = Walk {
         eng,
-        home: &home,
-        wall,
+        home,
+        tag: tag.to_string(),
+        wall: Instant::now(),
+        gave_up: None,
+        root: None,
+        spent: std::time::Duration::ZERO,
+        show_count: order.len(),
         is_show,
         clauses,
         occ,
@@ -490,118 +609,20 @@ pub(super) fn show_walk(
         epoch: 0,
         stats: Stats::default(),
     };
-    let diagram = run_isolated(format!("{tag} show walk"), || {
-        let units: Vec<i32> = walk.clauses.iter().filter(|c| c.len() == 1).map(|c| c[0]).collect();
-        for l in units {
-            match walk.value(l) {
-                1 => {}
-                -1 => return Some(walk.eng.zero(walk.home)),
-                _ => walk.assign(l),
-            }
+    let units: Vec<i32> = walk.clauses.iter().filter(|c| c.len() == 1).map(|c| c[0]).collect();
+    for l in units {
+        match walk.value(l) {
+            1 => {}
+            -1 => walk.root = Some(false),
+            _ => walk.assign(l),
         }
-        if !walk.propagate(0) || !walk.node_sat()? {
-            return Some(walk.eng.zero(walk.home));
-        }
-        let all: Vec<u32> = (0..walk.clauses.len() as u32).collect();
-        walk.conjoin(&all, 0)
-    });
-    let s = &walk.stats;
-    let (nodes, feasible) = match &diagram {
-        Some(g) => (g.node_count().to_string(), eng.model_count(g).map_or_else(|_| "?".into(), |c| c.to_string())),
-        None => ("-".into(), "-".into()),
-    };
-    eprintln!(
-        "{tag} show walk: show {}, vars {n}, clauses {}, feasible {feasible}, SAT calls {}, refuted {}, \
-         mean cube {:.1}, walk nodes {}, shared {}, tops {}, max components {}, \
-         diagram nodes {nodes}, total {} ms, {}",
-        order.len(), walk.clauses.len(), s.calls, s.refuted,
-        s.cube_sum as f64 / (s.calls - s.refuted).max(1) as f64,
-        s.nodes, s.hits, s.tops, s.max_components, started.elapsed().as_millis(),
-        if diagram.is_some() { "answered" } else { "stopped" },
-    );
-    let diagram = diagram?;
-    if std::env::var_os("TIDIDI_WALK_EXT").is_some() {
-        extension_census(tag, work, &walk.is_show, run.deadline);
     }
-    Some(ShowFunction::Diagram(Box::new(Compiled { diagram, forgotten: 0, peak_pairs: 0 })))
+    if walk.root.is_none() && !walk.propagate(0) {
+        walk.root = Some(false);
+    }
+    Some(Start::Walking(Box::new(walk)))
 }
 
-/// Diagnostic (`TIDIDI_WALK_EXT`): the hidden extensions of the feasible show
-/// assignments. For up to 256 of them, in the order the solver finds them,
-/// counts the models of `work` that agree with the assignment on the show
-/// variables and differ on the hidden ones, up to 17, and logs how many have
-/// exactly one and the largest count.
-fn extension_census(tag: &str, work: &CnfFormula, is_show: &[bool], deadline: Option<Instant>) {
-    const SAMPLE: usize = 256;
-    const STOP: usize = 17;
-    let started = Instant::now();
-    let Some(mut solver) = CaDiCal::new() else { return };
-    crate::formula::add_clauses_to_solver(&mut solver, work);
-    let n = work.num_vars() as usize;
-    let mut used = vec![false; n + 1];
-    for clause in work.clauses() {
-        for lit in &clause.literals {
-            used[lit.var.get() as usize] = true;
-        }
-    }
-    let show: Vec<i32> = (1..=n).filter(|&v| used[v] && is_show[v]).map(|v| v as i32).collect();
-    let hidden: Vec<i32> = (1..=n).filter(|&v| used[v] && !is_show[v]).map(|v| v as i32).collect();
-    let signed = |solver: &mut CaDiCal, v: i32| if solver.val(v) > 0 { v } else { -v };
-    let mut next = n as i32;
-    let (mut sampled, mut one, mut max, mut capped, mut sum) = (0usize, 0usize, 0usize, 0usize, 0usize);
-    let mut ended = "all";
-    while sampled < SAMPLE {
-        if deadline.is_some_and(|d| Instant::now() > d) {
-            ended = "deadline";
-            break;
-        }
-        match solver.solve() {
-            Status::Satisfiable => {}
-            Status::Unsatisfiable => break,
-            Status::Unknown => {
-                ended = "solver stopped";
-                break;
-            }
-        }
-        let sigma: Vec<i32> = show.iter().map(|&v| signed(&mut solver, v)).collect();
-        next += 1;
-        let act = next;
-        let mut count = 1;
-        while count < STOP {
-            // Block this hidden assignment while `act` holds.
-            let model: Vec<i32> = hidden.iter().map(|&v| signed(&mut solver, v)).collect();
-            solver.add(-act);
-            for l in model {
-                solver.add(-l);
-            }
-            solver.add(0);
-            solver.assume(act);
-            for &l in &sigma {
-                solver.assume(l);
-            }
-            if !matches!(solver.solve(), Status::Satisfiable) {
-                break;
-            }
-            count += 1;
-        }
-        solver.add(-act);
-        solver.add(0);
-        for &l in &sigma {
-            solver.add(-l);
-        }
-        solver.add(0);
-        sampled += 1;
-        one += usize::from(count == 1);
-        capped += usize::from(count == STOP);
-        max = max.max(count);
-        sum += count;
-        if sampled == SAMPLE {
-            ended = "sample full";
-        }
-    }
-    eprintln!(
-        "{tag} ext: show {}, hidden {}, sampled {sampled} ({ended}), one {one}, over 16 {capped}, max {max}, \
-         mean {:.2}, {} ms",
-        show.len(), hidden.len(), sum as f64 / sampled.max(1) as f64, started.elapsed().as_millis(),
-    );
-}
+#[cfg(test)]
+#[path = "tests/show_walk.rs"]
+mod tests;

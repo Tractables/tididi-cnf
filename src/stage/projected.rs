@@ -1,7 +1,6 @@
 //! What the two projected counts, PMC and PWMC, share: the seam they are
 //! written on, a list of stages run in order until one answers; the vitri
-//! projection step, the trivial residual and the show-set enumeration, stages
-//! of both; the line their compiles print; and the show-aware counting vtree
+//! projection step and the trivial residual, stages of both; the line their compiles print; and the show-aware counting vtree
 //! both compile on.
 //!
 //! A stage sees the problem as the stages before it left it, and the trace of
@@ -17,7 +16,6 @@ use vitri::cnf::CnfFormula;
 
 use super::Run;
 use crate::vtree::VtreeOptions;
-use crate::enumeration::{AllsatCtl, EnumLimits, Tally, show_enum_fastpath};
 use crate::frontend::record::Outcome;
 use crate::output::Projected;
 use crate::problem::{Domain, Problem, ShowSet};
@@ -136,34 +134,6 @@ pub(super) fn run_projected_bundle<D: Domain>(
     let trivial_tag = format!("[{mode}] trivial");
     let trivial = |problem: &Problem<D>, trace: &Trace| trivial_residual(&trivial_tag, problem, trace);
     run_stages(problem, &[&trivial, compile], run.deadline, &run.config.work)
-}
-
-/// Count `show`'s feasible assignments by enumeration
-/// ([`show_enum_fastpath`]) under `limits`, adding them up with `tally`, and
-/// print under the mode's `tag` what answered, or why nothing did. `None` when
-/// the enumeration gave no count. `forecast` asks the AllSAT run for its
-/// count forecast ([`AllsatCtl::forecast`]): the enumerate-show stages ask for
-/// one, so that an enumeration heading for more projections than its wall
-/// holds returns the rest of that wall to the compile; the component paths do
-/// not.
-pub(super) fn enumerate_show<T: Tally + Clone>(
-    tag: &str,
-    formula: &CnfFormula,
-    show: &ShowSet,
-    tally: T,
-    limits: EnumLimits,
-    forecast: bool,
-    work: &crate::work::BudgetedWork,
-) -> Option<T::Value> {
-    let mut ctl = AllsatCtl::with_forecast(forecast);
-    let started = Instant::now();
-    let enumerated = work.budgeted(|| show_enum_fastpath(formula, show, tally, limits, &mut ctl));
-    let Some((value, method, elapsed_ms)) = enumerated else {
-        ctl.report_no_count(&format!("{tag} enumerate-show"), started.elapsed().as_millis());
-        return None;
-    };
-    eprintln!("{tag} enumerate-show: {method} ({} show vars, {elapsed_ms}ms)", show.len());
-    Some(value)
 }
 
 /// The projected Arjun budget, of PMC's minimization and PWMC's preprocessing

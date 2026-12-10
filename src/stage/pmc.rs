@@ -6,47 +6,21 @@
 //! share of the time limit, fails, and before one last compile on the time
 //! left.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use vitri::cnf::CnfFormula;
 
 use super::{Run, run_isolated};
 use super::conditioning::{condition_on_show, projected_compile};
 use super::projected::{
-    CountVtree, Stage, Step, Trace, counting_vtree, enumerate_show, projected_arjun_budget_ms, projection_step,
+    CountVtree, Stage, Step, Trace, counting_vtree, projected_arjun_budget_ms, projection_step,
     run_projected_bundle, run_stages, trivial_residual,
 };
-use super::show_walk::{ShowFunction, show_walk};
+use super::show_walk::{ShowFunction, show_walk, walk_wall};
 use super::structured_count::{ShatterCfg, detect_shatter, structured_count_with};
-use crate::vtree::VtreeOptions;
-use crate::enumeration::{EnumLimits, Models, ShowCount, allsat_share_ms, constrained_show_count, show_count};
 use crate::frontend::record::Outcome;
 use crate::output::Projected;
 use crate::problem::{Problem, ShowSet, Unweighted};
-
-/// The small-show gate, computed before Arjun on the formula as it arrived: at
-/// most 32 show variables appear in its clauses. Enumerating so few show
-/// projections is far cheaper than a compile, and Arjun cannot shrink an
-/// already-small show set, so the gate skips projection minimization and gives
-/// the enumeration ~90% of the wall rather than half. The tight bound leaves
-/// larger show sets on the minimize-and-compile path, where the compile
-/// answers after an enumeration its model cap stopped.
-fn small_show_gate(formula: &CnfFormula, show: &ShowSet) -> bool {
-    const SMALL_SHOW_MAX: usize = 32;
-    if show_count() != ShowCount::Enumerate {
-        return false;
-    }
-    let cs = constrained_show_count(formula, show);
-    if cs <= SMALL_SHOW_MAX {
-        eprintln!(
-            "[pmc] enumerate-show: {} constrained show variables ≤ {} — Arjun skipped, enumeration first",
-            cs, SMALL_SHOW_MAX
-        );
-        true
-    } else {
-        false
-    }
-}
 
 /// Stage: separator-aware structured projected count.
 ///
@@ -118,8 +92,8 @@ fn structured_shatter(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unwe
 
 /// Stage: the Arjun-only projection-minimizing checkpoint.
 ///
-/// This bundle is Arjun-only so the enumeration below sees exactly the
-/// post-Arjun checkpoint. A preprocessing error keeps the formula as it is,
+/// This bundle is Arjun-only so the walk below sees exactly the post-Arjun
+/// checkpoint. A preprocessing error keeps the formula as it is,
 /// and so does a run with no time left for the reduction.
 fn minimize_projection(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unweighted> {
     let Some(budget_ms) = crate::budget::clamped_to_deadline_ms(
@@ -140,48 +114,25 @@ fn minimize_projection(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unw
     projection_step(problem, None, &preprocess_config, work, "[pmc] minimize-projection", "the raw formula")
 }
 
-/// Stage: small-show enumeration, then projected AllSAT.
-///
-/// Small-show input reaches this enum before any preprocessing; all other input
-/// reaches the same fast path after its Arjun-only checkpoint.
-fn enumerate(run: &Run<'_>, problem: &Problem<Unweighted>, small_show: bool) -> Step<Unweighted> {
+/// Stage: the show-set walk ([`show_walk`]) on the post-Arjun checkpoint,
+/// under [`walk_wall`].
+fn walk(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unweighted> {
     let Some(show) = &problem.show else {
         return Step::Decline;
     };
-    match show_count() {
-        ShowCount::Enumerate => {}
-        ShowCount::Off => return Step::Decline,
-        ShowCount::Walk => {
-            let wall = Instant::now() + Duration::from_millis(allsat_share_ms(run.config.time_limit_ms, 0.5));
-            let wall = run.deadline.map_or(wall, |deadline| deadline.min(wall));
-            let walked = run.config.vtree_time.budgeted(|| show_walk(run, "[pmc]", &problem.formula, show, wall));
-            let count = match walked {
-                Some(ShowFunction::Diagram(compiled)) => compiled.projected_count(run.eng).ok(),
-                Some(ShowFunction::NoShow { satisfiable }) => Some(num_bigint::BigUint::from(u8::from(satisfiable))),
-                None => None,
-            };
-            return count.map_or(Step::Decline, Step::Answer);
-        }
-    }
-    // The AllSAT wall is half the run's time limit, ~90% behind the
-    // small-show gate (Arjun skipped): the compile fallback cannot solve
-    // these, and the count forecast applies to the widened wall alike. The
-    // near-full skip routes a projection too full to enumerate to compile.
-    let share = if small_show { 0.9 } else { 0.5 };
-    let limits = EnumLimits {
-        allsat_wall_ms: allsat_share_ms(run.config.time_limit_ms, share),
-        model_budget_override: None,
-        skip_near_full: true,
-        deadline: run.deadline,
+    let walked = run.config.work.budgeted(|| show_walk(run, "[pmc]", &problem.formula, show, walk_wall(run)));
+    let count = match walked {
+        Some(ShowFunction::Diagram(compiled)) => compiled.projected_count(run.eng).ok(),
+        Some(ShowFunction::NoShow { satisfiable }) => Some(num_bigint::BigUint::from(u8::from(satisfiable))),
+        None => None,
     };
-    enumerate_show("[pmc]", &problem.formula, show, Models::default(), limits, true, &run.config.work)
-        .map_or(Step::Decline, Step::Answer)
+    count.map_or(Step::Decline, Step::Answer)
 }
 
 /// Stage: the projection-preserving tail — strengthening and BVE with Arjun
 /// disabled.
 ///
-/// Enumeration declined. Resume the same vitri projection pipeline from the
+/// The walk declined. Resume the same vitri projection pipeline from the
 /// first bundle, with Arjun off, so the tail owns strengthening and BVE without
 /// rerunning or re-attributing the Arjun lift.
 fn strengthen_and_eliminate(run: &Run<'_>, problem: &Problem<Unweighted>) -> Step<Unweighted> {
@@ -363,10 +314,10 @@ pub(crate) fn run_pmc_bundle(
 /// Projected model counting (PMC). Counts the number of
 /// distinct assignments to the show set that extend to a model of the formula.
 ///
-/// The stages preserve a checkpoint between projection-minimizing
-/// Arjun and vitri's strengthening/BVE tail so the exact small-show enumerator
-/// can answer before more preprocessing. It then compiles the reduced formula
-/// while existentially forgetting hidden variables. After a real ∃, each
+/// The stages keep a checkpoint between projection-minimizing Arjun and
+/// vitri's strengthening/BVE tail, where the show-set walk can answer before
+/// more preprocessing. The compile of the reduced formula then existentially
+/// forgets the hidden variables. After a real ∃, each
 /// forgotten var is genuinely free, so:
 ///
 ///   `PMC = model_count(∃forgotten. f) / 2^forgotten`
@@ -385,16 +336,13 @@ pub(crate) fn run_pmc_count(
 ) -> Result<Projected<num_bigint::BigUint>, crate::Error> {
     let trivial = |problem: &Problem<Unweighted>, trace: &Trace| trivial_residual("[pmc] trivial", problem, trace);
     let compile = |problem: &Problem<Unweighted>, trace: &Trace| compile_projected(run, problem, trace);
-    let Some(show) = &problem.show else {
+    if problem.show.is_none() {
         return run_stages(problem, &[&trivial, &compile], run.deadline, &run.config.work);
-    };
-    let small_show = small_show_gate(&problem.formula, show);
+    }
     let shatter = |problem: &Problem<Unweighted>, _: &Trace| structured_shatter(run, problem);
-    let minimize = |problem: &Problem<Unweighted>, _: &Trace| {
-        if small_show { Step::Decline } else { minimize_projection(run, problem) }
-    };
-    let enumerate = |problem: &Problem<Unweighted>, _: &Trace| enumerate(run, problem, small_show);
+    let minimize = |problem: &Problem<Unweighted>, _: &Trace| minimize_projection(run, problem);
     let strengthen = |problem: &Problem<Unweighted>, _: &Trace| strengthen_and_eliminate(run, problem);
-    let stages: [Stage<'_, Unweighted>; 7] = [&shatter, &minimize, &trivial, &enumerate, &strengthen, &trivial, &compile];
+    let walk = |problem: &Problem<Unweighted>, _: &Trace| walk(run, problem);
+    let stages: [Stage<'_, Unweighted>; 7] = [&shatter, &minimize, &trivial, &walk, &strengthen, &trivial, &compile];
     run_stages(problem, &stages, run.deadline, &run.config.work)
 }

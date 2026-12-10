@@ -69,7 +69,6 @@ everything below is called, and nothing below calls back up. Below the stages,
 | `src/cli.rs` | The command line: argument parsing, the usage text, and `run_cli`, which solves what argv asks and prints the answer. |
 | `src/driver/` | `solve`, the phase spine, the mode dispatch, and the reading of a vitri bundle. |
 | `src/stage/` | The runners the driver dispatches to, one per mode, and what they share. See below. |
-| `src/enumeration.rs` | Counting a show set's feasible assignments with a SAT solver: the small-show sweep, projected AllSAT, and the estimates that gate them and forecast its count. |
 | `src/compile/` | `compile_cnf`, what it takes and what it returns; the bottom-up pass beneath it; and the counts the stages build on it. See below. |
 | `src/problem.rs` | The counting problem every runner works on: a formula, its show set, its weights and the domain of its answer, and the weighted count that carries whether the formula has a model. |
 | `src/vtree.rs` | Vtree construction from a spec, whole or one tree per independent component: the public calls and their options, the vitri request and selection context every construction makes, the conversion of the trees vitri returns, and the descriptors of a formula's independent components. |
@@ -117,9 +116,10 @@ driver to record.
 | `function.rs` | The plain compile: vitri's compile preprocessing, the compile on the vtree paired with it, the bisection retry, and the expansion back to the original variables. |
 | `mc/` | The model count. The cascade: Arjun reduces the formula, the primary compile runs on the reduction, then the fallbacks, and Shannon split when they fail. Under an explicit `--vtree`, the primary compile on that tree alone. One recovery orders the cascade and a bundle's compile. |
 | `wmc.rs` | The weighted count: Arjun's reduction first, then the simplified formula. |
-| `pmc.rs` | The projected count: a first compile, show-variable conditioning when it fails, and a last compile on the time left. |
+| `pmc.rs` | The projected count: the show-set walk on the post-Arjun checkpoint, then a first compile, show-variable conditioning when it fails, and a last compile on the time left. |
 | `pwmc.rs` | The projected weighted count, the independent-component decomposition two of its stages share, and the weighted compile it ends in. |
 | `projected.rs` | What the two projected counts share: a list of stages run in order until one answers, each count picking its list once by whether the problem has a show set; the stages common to both; and their counting vtree. |
+| `show_walk.rs` | The show-set walk: the projected function as a TDD over the show variables, built by decisions on them with a SAT solver answering for the hidden variables. |
 | `conditioning.rs` | The projected count's show-variable conditioning: split on show variables until each branch compiles within its time, and sum the branches. |
 | `structured_count.rs` | The projected count over a separator: components that share boundary variables, each counted for every assignment to the boundary. |
 

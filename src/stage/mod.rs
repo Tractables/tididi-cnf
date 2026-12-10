@@ -18,7 +18,7 @@
 //! model count, [`attempt::compiled`], those two share the bisection retry
 //! (`attempt.rs`), and the model count's Shannon split on a bundle and the
 //! weighted projected count share [`count_streaming`]. All of them call
-//! `compile`, `vtree` and `enumeration`; nothing below them calls back up
+//! `compile` and `vtree`; nothing below them calls back up
 //! here.
 
 use std::cell::RefCell;

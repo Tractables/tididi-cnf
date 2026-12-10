@@ -8,4 +8,4 @@ projected weighted count: 91/125
 [input] 3 variables, 3 clauses
 [pwmc] arithmetic: exact rational
 [pwmc] preprocessing: show 3→3, vars 3→3, clauses 3→3 (<t>)
-[pwmc] enumerate-show: small-show enumeration (3 show vars, <t>)
+[pwmc] show walk: show 3, vars 3, clauses 3, feasible 4, SAT calls 3, refuted 0, mean cube 2.3, walk nodes 2, shared 0, tops 0, max components 1, memo cleared 0, diagram nodes 4, <t>

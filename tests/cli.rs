@@ -507,7 +507,7 @@ fn random_3cnf_text(header: &str, show: bool, weighted: bool) -> String {
 }
 
 /// A projected count ends near `--time-limit-ms`, answered or not. The show-set
-/// enumeration, the conditioning recovery and the definability oracle each
+/// walk, the conditioning recovery and the definability oracle each
 /// have a budget of their own, and none may run past the run's wall. The 8 s
 /// bound leaves room for the vtree construction and the compile's SAT
 /// pruning, which can end a little past the wall.
@@ -535,7 +535,7 @@ fn projected_counts_end_at_the_wall() {
 /// last line of stderr says what ended the run. A 1 ms wall on a random 3-CNF
 /// of 400 variables leaves every task without a count, and every run ends
 /// soon after it; a 0 ms wall leaves even a tiny instance, which the show-set
-/// enumeration would answer at once, without one.
+/// walk would answer at once, without one.
 #[test]
 fn a_give_up_exits_1_on_every_task() {
     let plain = TempCnf::new("give_up_plain", &random_3cnf_text("", false, false));
@@ -587,11 +587,8 @@ fn chained_show_with_a_contradiction(count: usize) -> String {
 }
 
 /// Exactly one of the show variables `1..=17`, and a projected variable 18
-/// kept in play by `18 ∨ 1`. Seventeen constrained show variables are past
-/// the dense sweep's cap of sixteen, so the count goes to the projected
-/// AllSAT enumerator; seventeen feasible projections enumerate in
-/// milliseconds, so it does not run out of wall and fall through to the
-/// compile path. With `weighted`, `w(v) = 2` and `w(¬v) = 1` on the show
+/// kept in play by `18 ∨ 1`: the show-set walk answers it in its first turn.
+/// With `weighted`, `w(v) = 2` and `w(¬v) = 1` on the show
 /// variables.
 fn exactly_one_of_17(header: &str, weighted: bool) -> String {
     let mut text = format!("{header}\nc p show {} 0\n", (1..=17).map(|v| v.to_string()).collect::<Vec<_>>().join(" "));
@@ -613,8 +610,7 @@ fn exactly_one_of_17(header: &str, weighted: bool) -> String {
 /// The chain 1 → 2 → … → `n` over the show variables `1..=n`, each link
 /// through a hidden variable, weighing only the positive literals of 1 (3/10)
 /// and `n` (7/10). The projections switch on a suffix of the chain, so the
-/// count is 3/10 · 7/10 + (`n` − 1) · 7/10 + 1. More show variables than the
-/// enumeration takes send the run to the compile.
+/// count is 3/10 · 7/10 + (`n` − 1) · 7/10 + 1.
 fn weighted_chain(n: u32) -> String {
     let show = (1..=n).map(|v| v.to_string()).collect::<Vec<_>>().join(" ");
     let mut text = format!("c t pwmc\np cnf {} {}\nc p show {show} 0\nc p weight 1 3/10 0\nc p weight {n} 7/10 0\n", 2 * n - 1, 2 * (n - 1));
@@ -707,21 +703,19 @@ counts! {
     /// extends through 2 and weighs 7/10.
     pwmc_unnamed_literal_beside_a_projected_variable: []
         "c t pwmc\np cnf 2 1\nc p show 1 0\nc p weight 1 3/10 0\n1 2 0\n" => "projected weighted count: 1/1";
-    /// The compile path, each weighted variable weighed on its positive
-    /// literal alone, so its negative literal weighs the rest of 1. The show
+    /// Each weighted variable weighed on its positive literal alone, so its negative literal weighs the rest of 1. The show
     /// assignments are all false, 7/10 · 3/10, all true, 3/10 · 7/10, and the
     /// 1099 that turn true after the first variable, 7/10 · 7/10 each.
-    pwmc_unnamed_literals_on_the_compile_path: [] weighted_chain(1100)
-        => "projected weighted count: 53893/100", "[pwmc] compile: preprocessing";
+    pwmc_unnamed_literals_on_a_chain: [] weighted_chain(1100)
+        => "projected weighted count: 53893/100";
     /// Projected 2 forced both ways: the residual has no variables.
     pmc_empty_residual_unsat: ["--time-limit-ms", "30000"] "c t pmc\nc p show 1 0\np cnf 2 2\n2 0\n-2 0\n"
         => "projected model count: 0";
     /// Projected 3 forced, and show 1 and 2 in no clause: 2².
     pmc_empty_residual_free_show: ["--time-limit-ms", "30000"] "c t pmc\nc p show 1 2 0\np cnf 3 2\n3 0\n3 0\n"
         => "projected model count: 4";
-    /// 300 constrained show variables are past both enumeration ceilings, so
-    /// the contradiction reaches the compile path.
-    pmc_empty_residual_on_the_compile_path: ["--time-limit-ms", "30000"] chained_show_with_a_contradiction(300)
+    /// A contradiction beside 300 constrained show variables.
+    pmc_empty_residual_beside_300_show_variables: ["--time-limit-ms", "30000"] chained_show_with_a_contradiction(300)
         => "projected model count: 0";
     pwmc_empty_residual_unsat: ["--time-limit-ms", "30000"]
         "c t pwmc\nc p show 1 0\nc p weight 1 3 0\nc p weight -1 2 0\np cnf 2 2\n2 0\n-2 0\n"
@@ -733,17 +727,17 @@ counts! {
         => "projected weighted count: 12/1", "[pwmc] symmetric-subsumption: counted";
     /// (¬1 ∨ ¬2) ∧ (1 ∨ 2 ∨ 3), show 1 and 2: three of the four show
     /// assignments extend, a count no power of two gives.
-    pmc_small_show_enumeration: ["--time-limit-ms", "30000"] "c t pmc\nc p show 1 2 0\np cnf 3 2\n-1 -2 0\n1 2 3 0\n"
-        => "projected model count: 3", "[pmc] enumerate-show: small-show enumeration";
+    pmc_small_show_walk: ["--time-limit-ms", "30000"] "c t pmc\nc p show 1 2 0\np cnf 3 2\n-1 -2 0\n1 2 3 0\n"
+        => "projected model count: 3", "[pmc] show walk:";
     /// The same weighted 3, 2 on 1 and 5, 7 on 2: 3·7 + 2·5 + 2·7.
-    pwmc_small_show_enumeration: ["--time-limit-ms", "30000"]
+    pwmc_small_show_walk: ["--time-limit-ms", "30000"]
         "c t pwmc\nc p show 1 2 0\nc p weight 1 3 0\nc p weight -1 2 0\nc p weight 2 5 0\nc p weight -2 7 0\np cnf 3 2\n-1 -2 0\n1 2 3 0\n"
-        => "projected weighted count: 45/1", "[pwmc] enumerate-show: small-show enumeration";
-    pmc_projected_allsat: ["--time-limit-ms", "30000"] exactly_one_of_17("c t pmc", false)
-        => "projected model count: 17", "[pmc] enumerate-show: projected ALL-SAT";
+        => "projected weighted count: 45/1", "[pwmc] show walk:";
+    pmc_walk_seventeen_projections: ["--time-limit-ms", "30000"] exactly_one_of_17("c t pmc", false)
+        => "projected model count: 17", "[pmc] show walk:";
     /// Seventeen projections of weight 2 each.
-    pwmc_projected_allsat: ["--time-limit-ms", "30000"] exactly_one_of_17("c t pwmc", true)
-        => "projected weighted count: 34/1", "[pwmc] enumerate-show: projected ALL-SAT";
+    pwmc_walk_seventeen_projections: ["--time-limit-ms", "30000"] exactly_one_of_17("c t pwmc", true)
+        => "projected weighted count: 34/1", "[pwmc] show walk:";
 
     /// A bare `0` is the empty clause, so every mode counts zero.
     empty_clause_compile: ["--mode", "compile"] "p cnf 3 3\n1 2 0\n0\n-1 3 0\n" => "model count: 0";

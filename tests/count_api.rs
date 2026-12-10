@@ -219,13 +219,13 @@ fn a_model_count_is_answered_by_its_compile() {
 
 /// A projected record names the show set the count was answered over and the
 /// time its counting stages took, whichever stage answered: here the
-/// enumeration ahead of preprocessing, and a split into two components that
+/// show-set walk, and a split into two components that
 /// are compiled one after the other.
 #[test]
 fn a_projected_record_describes_the_whole_count() {
-    let enumerated = count("tests/data/pmc_tiny_show.cnf", None, &Limits::default()).unwrap();
-    assert_eq!(enumerated.stats().show_vars, Some(4));
-    assert!(enumerated.stats().compile_ms.is_some());
+    let walked = count("tests/data/pmc_tiny_show.cnf", None, &Limits::default()).unwrap();
+    assert_eq!(walked.stats().show_vars, Some(3), "Arjun minimized the show set");
+    assert!(walked.stats().compile_ms.is_some());
     let split = count("tests/data/pwmc_two_components.cnf", None, &Limits::default()).unwrap();
     assert_eq!(split.count().to_string(), "49/1");
     assert_eq!(split.stats().show_vars, Some(6), "the record kept one component's show set");

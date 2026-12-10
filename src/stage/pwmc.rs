@@ -11,14 +11,13 @@ use std::time::Instant;
 use vitri::cnf::CnfFormula;
 
 use super::{Run, run_isolated};
-use super::show_walk::{ShowFunction, show_walk};
+use super::show_walk::{ShowFunction, show_walk, walk_wall};
 use super::projected::{
-    CountVtree, Stage, Step, Trace, counting_vtree, enumerate_show, projected_arjun_budget_ms, projection_step,
+    CountVtree, Stage, Step, Trace, counting_vtree, projected_arjun_budget_ms, projection_step,
     run_projected_bundle, run_stages, trivial_residual,
 };
 use crate::frontend::record::Outcome;
 use crate::problem::WeightedCount;
-use crate::enumeration::{EnumLimits, ShowCount, WeightedModels, allsat_share_ms, show_count};
 use crate::output::Projected;
 use crate::problem::{Domain, Problem, ShowSet, Weighted, problem_show};
 
@@ -67,69 +66,30 @@ struct PwmcCase<'a> {
     weights: &'a LiteralWeights,
 }
 
-/// Who asks [`pwmc_show_enum_fastpath`] for an enumeration, which sets its
-/// AllSAT wall, its model cap and whether it forecasts its count.
-#[derive(Clone, Copy)]
-enum PwmcEnumeration {
-    /// The enumerate-show stage: AllSAT under half the run's time limit and
-    /// the default model cap, with the count forecast ([`enumerate_show`]), so
-    /// an enumeration heading past its wall returns the rest of it to the
-    /// compile.
-    Stage,
-    /// A component of the decomposition before vitri: the stage's wall and
-    /// cap, with no forecast.
-    InputComponent,
-    /// A component of the decomposition after preprocessing
-    /// (`pwmc_solve_component`): AllSAT under `allsat_wall_ms`, a tight wall,
-    /// so a component with many feasible projections does not spend its share
-    /// of the run enumerating before it compiles, and under
-    /// `model_budget_override` in place of the default cap when set, which
-    /// lets AllSAT exhaust a small-show component's projections. No forecast.
-    ReducedComponent { allsat_wall_ms: u64, model_budget_override: Option<u64> },
+/// Whether the walk applies to `weights`: not on symmetric weights, which make
+/// PWMC a scaled projected count that `symmetric_subsumption` streams.
+fn walk_applies(weights: &LiteralWeights) -> bool {
+    weights.iter().any(|(negative, positive)| negative != positive)
 }
 
-/// The weighted show-set enumeration: the sweep and AllSAT add up the rational
-/// weight of each feasible projection, with the wall, cap and forecast
-/// `asker` sets. Declines on symmetric weights and when there is no show set.
-/// Neither enumeration runs past `run`'s wall.
-fn pwmc_show_enum_fastpath(
+/// The weighted count of `formula` by the show-set walk until `wall`. `None`
+/// on symmetric weights, without a show set, or when the walk gave no answer.
+fn walk_weighted(
     run: &Run<'_>,
     formula: &CnfFormula,
     case: PwmcCase<'_>,
-    asker: PwmcEnumeration,
+    wall: Instant,
 ) -> Option<WeightedCount<BigRational>> {
     let PwmcCase { show, weights } = case;
-    // Symmetric weights make PWMC a scaled projected count, which
-    // `symmetric_subsumption` streams.
-    if weights.iter().all(|(negative, positive)| negative == positive) {
+    if !walk_applies(weights) {
         return None;
     }
-    let half_the_limit = || allsat_share_ms(run.config.time_limit_ms, 0.5);
-    let (allsat_wall_ms, model_budget_override, forecast) = match asker {
-        PwmcEnumeration::Stage => (half_the_limit(), None, true),
-        PwmcEnumeration::InputComponent => (half_the_limit(), None, false),
-        PwmcEnumeration::ReducedComponent { allsat_wall_ms, model_budget_override } => {
-            (allsat_wall_ms, model_budget_override, false)
-        }
-    };
-    match show_count() {
-        ShowCount::Enumerate => {}
-        ShowCount::Off => return None,
-        ShowCount::Walk => {
-            let wall = Instant::now() + std::time::Duration::from_millis(allsat_wall_ms);
-            let wall = run.deadline.map_or(wall, |deadline| deadline.min(wall));
-            let show = show?;
-            let walked = run.config.vtree_time.budgeted(|| show_walk(run, "[pwmc]", formula, show, wall))?;
-            return match walked {
-                ShowFunction::Diagram(compiled) => evaluate_weighted_diagram(run.eng, &compiled, weights),
-                ShowFunction::NoShow { satisfiable: true } => Some(WeightedCount::Satisfiable(One::one())),
-                ShowFunction::NoShow { satisfiable: false } => Some(WeightedCount::Unsatisfiable),
-            };
-        }
+    let show = show?;
+    match run.config.work.budgeted(|| show_walk(run, "[pwmc]", formula, show, wall))? {
+        ShowFunction::Diagram(compiled) => evaluate_weighted_diagram(run.eng, &compiled, weights),
+        ShowFunction::NoShow { satisfiable: true } => Some(WeightedCount::Satisfiable(One::one())),
+        ShowFunction::NoShow { satisfiable: false } => Some(WeightedCount::Unsatisfiable),
     }
-    let limits = EnumLimits { allsat_wall_ms, model_budget_override, skip_near_full: false, deadline: run.deadline };
-    let work = &run.config.work;
-    enumerate_show("[pwmc]", formula, show?, WeightedModels::new(weights), limits, forecast, work)
 }
 
 /// Weighted compile + evaluate — the terminal PWMC phase. Builds the
@@ -209,7 +169,7 @@ fn evaluate_weighted_diagram(
     ))
 }
 
-/// Solve a single independent component's PWMC standalone: bounded show-enumeration
+/// Solve a single independent component's PWMC standalone: a bounded walk
 /// first (cheap when the component's show is small), else the full
 /// compile-evaluate on the component alone, in the component's own space —
 /// the seam folds the global preprocessing lift once. Returns `None` if neither
@@ -221,30 +181,27 @@ fn pwmc_solve_component(
     local_show: &ShowSet,
     weights: &LiteralWeights,
 ) -> Option<WeightedCount<BigRational>> {
-    // Component AllSAT budget: two regimes by show count.
-    //  - 1..=21 show vars: at most 2^show ≤ 2M feasible projections, so
-    //    AllSAT can exhaust the component when given the models and wall.
-    //    Components are sorted ascending by size in `pwmc_decompose`, so the
-    //    cheap ones already completed before any 19..21-show component runs;
-    //    give it the remaining wall (preserving 15s for the compile fallback)
-    //    and override the model cap to 2^show.
-    //  - > 21 show vars: 2^show is too large to exhaust by blocking clauses;
-    //    keep the tight 4s probe for nearly-UNSAT components.
+    // Component walk budget: two regimes by show count.
+    //  - 1..=21 show vars: components are sorted ascending by size in
+    //    `pwmc_decompose`, so the cheap ones already completed before any
+    //    19..21-show component runs; give it the remaining wall, preserving
+    //    15s for the compile fallback.
+    //  - > 21 show vars: the tight 4s probe.
     const EXHAUSTIBLE_SHOW_MAX: u32 = 21;
     const COMPILE_RESERVE_MS: u64 = 15_000;
     const NO_WALL_MS: u64 = 120_000;
-    const TIGHT_ALLSAT_MS: u64 = 4000;
+    const TIGHT_WALK_MS: u64 = 4000;
 
     let show_ct = local_show.len() as u32;
-    let (allsat_ms, model_override) = if (1..=EXHAUSTIBLE_SHOW_MAX).contains(&show_ct) {
+    let walk_ms = if (1..=EXHAUSTIBLE_SHOW_MAX).contains(&show_ct) {
         let remaining_ms = crate::budget::left_ms(run.deadline).unwrap_or(NO_WALL_MS);
-        (remaining_ms.saturating_sub(COMPILE_RESERVE_MS).max(TIGHT_ALLSAT_MS), Some(1u64 << show_ct))
+        remaining_ms.saturating_sub(COMPILE_RESERVE_MS).max(TIGHT_WALK_MS)
     } else {
-        (TIGHT_ALLSAT_MS, None)
+        TIGHT_WALK_MS
     };
     let case = PwmcCase { show: Some(local_show), weights };
-    let asker = PwmcEnumeration::ReducedComponent { allsat_wall_ms: allsat_ms, model_budget_override: model_override };
-    if let Some(v) = pwmc_show_enum_fastpath(run, sub, case, asker) {
+    let wall = crate::budget::not_past(Instant::now() + std::time::Duration::from_millis(walk_ms), run.deadline);
+    if let Some(v) = walk_weighted(run, sub, case, wall) {
         return Some(v);
     }
     // Compile-evaluate the component alone (`build_vtree` sees one connected
@@ -425,7 +382,7 @@ struct DecomposePolicy {
     sort_cheap_first: bool,
 }
 
-/// Before vitri, where components are only enumerated: at most 80 show vars
+/// Before vitri, where components are only walked: at most 80 show vars
 /// each, in discovery order.
 const INPUT_DECOMPOSE: DecomposePolicy = DecomposePolicy { show_cap: Some(80), sort_cheap_first: false };
 
@@ -454,8 +411,8 @@ fn problem_weight_tables(
 /// Stage: independent-component decomposition on the raw formula, before vitri.
 ///
 /// For a formula whose monolithic compile runs out of time or memory while
-/// every component is small enough to enumerate. Each component is only
-/// enumerated, never compiled, and a component with more than 80 show vars
+/// every component is small enough to walk. Each component is only
+/// walked, never compiled, and a component with more than 80 show vars
 /// declines the stage: that one is left to preprocessing and the compile,
 /// with the whole budget. Any miss falls through to vitri preprocessing with
 /// the budget intact.
@@ -466,7 +423,7 @@ fn decompose_input(run: &Run<'_>, problem: &Problem<Weighted>) -> Step<Weighted>
         "[pwmc] decompose",
         |sub, local_show, weights| {
             let case = PwmcCase { show: Some(local_show), weights };
-            pwmc_show_enum_fastpath(run, sub, case, PwmcEnumeration::InputComponent)
+            walk_weighted(run, sub, case, walk_wall(run))
         },
     );
     decomposed.map_or(Step::Decline, Step::Answer)
@@ -494,15 +451,14 @@ fn preprocess(
     projection_step(problem, declared_weights, &config, work, "[pwmc] preprocessing", "the raw formula")
 }
 
-/// Stage: small-show weighted enumeration, then weighted projected AllSAT.
+/// Stage: the show-set walk on the preprocessed formula, under [`walk_wall`].
 ///
 /// For a formula with few show variables among many, whose compile grows
-/// past what the run can hold. Unlike PMC's, its AllSAT has no near-full
-/// feasibility skip and never takes the widened wall.
-fn enumerate(run: &Run<'_>, problem: &Problem<Weighted>) -> Step<Weighted> {
+/// past what the run can hold.
+fn walk(run: &Run<'_>, problem: &Problem<Weighted>) -> Step<Weighted> {
     let weights = problem_weight_tables(problem);
     let case = PwmcCase { show: problem.show.as_ref(), weights: &weights };
-    pwmc_show_enum_fastpath(run, &problem.formula, case, PwmcEnumeration::Stage).map_or(Step::Decline, Step::Answer)
+    walk_weighted(run, &problem.formula, case, walk_wall(run)).map_or(Step::Decline, Step::Answer)
 }
 
 /// Stage: independent-component decomposition on the reduced residual.
@@ -510,7 +466,7 @@ fn enumerate(run: &Run<'_>, problem: &Problem<Weighted>) -> Step<Weighted> {
 /// Projection-set minimization and the CNF-level ∃ on projected vars can split
 /// a formula that was connected before preprocessing (for example into two
 /// low-width components whose joint diagram is their product). Each component
-/// gets a budgeted enumeration and then its own compile
+/// gets a budgeted walk and then its own compile
 /// ([`pwmc_solve_component`]), cheapest first. Any miss falls through to the
 /// monolith.
 fn decompose_reduced(run: &Run<'_>, problem: &Problem<Weighted>) -> Step<Weighted> {
@@ -630,8 +586,8 @@ pub(crate) fn run_pwmc_bundle(
 /// separately returns both keyed to its final reduced formula.
 ///
 /// Without a show set every variable is shown, and the count is a plain
-/// weighted one: the decompositions and the enumeration, which work on the
-/// show set, do not run.
+/// weighted one: the decompositions and the walk, which work on the show set,
+/// do not run.
 pub(crate) fn run_pwmc_count(
     run: &Run<'_>,
     problem: Problem<Weighted>,
@@ -647,10 +603,10 @@ pub(crate) fn run_pwmc_count(
         return run_stages(problem, &[&preprocess, &trivial, &symmetric, &compile], run.deadline, &run.config.work);
     }
     let decompose_input = |problem: &Problem<Weighted>, _: &Trace| decompose_input(run, problem);
-    let enumerate = |problem: &Problem<Weighted>, _: &Trace| enumerate(run, problem);
+    let walk = |problem: &Problem<Weighted>, _: &Trace| walk(run, problem);
     let decompose_reduced = |problem: &Problem<Weighted>, _: &Trace| decompose_reduced(run, problem);
     let stages: [Stage<'_, Weighted>; 7] =
-        [&decompose_input, &preprocess, &enumerate, &trivial, &decompose_reduced, &symmetric, &compile];
+        [&decompose_input, &preprocess, &walk, &trivial, &decompose_reduced, &symmetric, &compile];
     run_stages(problem, &stages, run.deadline, &run.config.work)
 }
 

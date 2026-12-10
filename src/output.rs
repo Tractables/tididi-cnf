@@ -214,7 +214,7 @@ pub struct Stats {
     /// User-mode instructions in every stage that stops on time or on a
     /// time-derived cap, over the whole run, counted as `vtree_instructions`
     /// is and including it: vitri's preprocessing and Arjun (whose forked
-    /// child is counted), the enumeration oracles, and a compile
+    /// child is counted), the show-set walk, and a compile
     /// that stopped at a deadline. The rest of the run's instructions do not
     /// depend on the time those stages got, given what they decided, which
     /// the two hashes below name. Absent when the counter could not be opened

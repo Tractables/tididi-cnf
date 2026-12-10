@@ -44,7 +44,7 @@ fn integer_pmc_conditioning_matches_brute_and_direct_leaf() {
     );
 
     // Forced conditioning over the whole cutset must reproduce it.
-    let cutset = crate::enumeration::constrained_show_count(&f, &show);
+    let cutset = constrained_show_count(&f, &show);
     let cfg = ConditioningLimits {
         min_depth: cutset,
         depth_cap: cutset,
@@ -123,4 +123,12 @@ fn conditioning_declines_an_empty_show_set() {
     let config = crate::test_support::minimal_config();
     let empty = ShowSet::empty();
     assert_eq!(condition_on_show(&crate::test_support::run(eng, &config), &f, &empty), None);
+}
+
+/// Show vars 1 and 3 occur (3 three times) and are constrained; show var 4
+/// does not occur; var 2 is hidden.
+#[test]
+fn counts_each_occurring_show_var_once() {
+    let f = dimacs(4, &[&[3, 1][..], &[-3, 2], &[3]]);
+    assert_eq!(constrained_show_count(&f, &ShowSet::from_dimacs_ids(&[1, 3, 4]).unwrap()), 2);
 }
