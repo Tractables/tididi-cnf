@@ -351,6 +351,23 @@ fn a_projected_count_doubles_for_a_show_variable_in_no_clause() {
     assert_eq!(answer.unwrap().count(), &integer(18));
 }
 
+/// A formula over no variables is valid DIMACS with one model, the empty
+/// assignment, and none with an empty clause. Every mode counts it; the
+/// compile keeps no diagram, which would need a vtree with a leaf.
+#[test]
+fn a_formula_over_no_variables_is_counted_in_every_mode() {
+    for (dimacs, models) in [("p cnf 0 0\n", 1u32), ("p cnf 0 1\n0\n", 0)] {
+        for mode in [Mode::Mc, Mode::Compile, Mode::Wmc, Mode::Pmc, Mode::Pwmc] {
+            let formula = parse_dimacs(dimacs.as_bytes()).unwrap();
+            let answer = count(formula, Some(mode), &Limits { time_limit_ms: Some(30_000), ..Limits::default() })
+                .unwrap_or_else(|error| panic!("{mode} on {dimacs:?}: {error}"));
+            assert_eq!(answer.count().to_f64(), f64::from(models), "{mode} on {dimacs:?}");
+            assert_eq!(answer.satisfiable(), models == 1, "{mode} on {dimacs:?}");
+            assert!(answer.diagram().is_none(), "{mode} on {dimacs:?}");
+        }
+    }
+}
+
 /// A record without the fields that read the clock, and without the counts
 /// and hashes of the budgeted stages, which move with the time they got.
 fn without_readings(record: serde_json::Value) -> serde_json::Value {

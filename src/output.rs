@@ -550,7 +550,9 @@ pub(crate) fn record_pwmc(
 /// The plain compile's diagram, its count, and what the record keeps beside
 /// them.
 pub(crate) struct CompileAnswer {
-    pub(crate) tdd: tididi::Tdd,
+    /// `None` for a formula over no variables: a diagram needs a vtree with a
+    /// leaf.
+    pub(crate) tdd: Option<tididi::Tdd>,
     /// The diagram's model count, over every original variable.
     pub(crate) count: num_bigint::BigUint,
     /// The largest diagram the answering compile held, in pairs.
@@ -565,10 +567,12 @@ pub(crate) struct CompileAnswer {
 pub(crate) fn record_compile(stats: &mut Stats, answer: CompileAnswer) -> Verdict {
     let CompileAnswer { tdd, count, peak_pairs, preprocessing, compile_ms, answered_by } = answer;
     stats.answered_by = Some(answered_by.token());
-    stats.tdd_width = Some(tdd.max_width() as u64);
-    stats.tdd_pairs = Some(tdd.pair_count() as u64);
-    stats.tdd_nodes = Some(tdd.node_count() as u64);
-    record_integer(stats, count, peak_pairs, preprocessing, compile_ms, Some(tdd))
+    if let Some(tdd) = &tdd {
+        stats.tdd_width = Some(tdd.max_width() as u64);
+        stats.tdd_pairs = Some(tdd.pair_count() as u64);
+        stats.tdd_nodes = Some(tdd.node_count() as u64);
+    }
+    record_integer(stats, count, peak_pairs, preprocessing, compile_ms, tdd)
 }
 
 // ── The command line ─────────────────────────────────────────────────────────
@@ -588,12 +592,15 @@ pub(crate) fn finish(solved: Result<Answer, Failure>, cli: &Cli) -> Result<(), E
     let (outcome, stats) = match solved {
         Ok(answer) => {
             let delivered = print_answer(&answer, mcc).and_then(|()| match &cli.save_tdd_path {
-                Some(path) => {
-                    // The driver refuses `--save-tdd` on every mode but the
-                    // compile, and the compile always answers with its diagram.
-                    let tdd = answer.diagram.as_ref().expect("a compile answers with its diagram");
-                    save_diagram(tdd, path, mcc)
-                }
+                // The driver refuses `--save-tdd` on every mode but the
+                // compile, which answers with its diagram unless the formula
+                // has no variables.
+                Some(path) => match answer.diagram.as_ref() {
+                    Some(tdd) => save_diagram(tdd, path, mcc),
+                    None => Err(Error::Input(
+                        "the formula declares no variables, so there is no diagram for --save-tdd to write".to_owned(),
+                    )),
+                },
                 None => Ok(()),
             });
             let mut stats = answer.stats;

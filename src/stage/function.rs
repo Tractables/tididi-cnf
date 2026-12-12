@@ -28,6 +28,20 @@ use super::{RETRY_VTREE_SPEC, Run, bisect_retry_applies};
 /// ([`compile_attempt`]). Preprocessing, vtree and compile all stop at the
 /// run's wall.
 pub(crate) fn run_function_compile(run: &Run<'_>, formula: &CnfFormula) -> Result<CompileAnswer, Error> {
+    // A formula over no variables has no diagram, which needs a vtree with a
+    // leaf, and vitri refuses it; its count is one model, none with an empty
+    // clause.
+    if formula.num_vars() == 0 {
+        eprintln!("[compile] the formula declares no variables: no diagram");
+        return Ok(CompileAnswer {
+            tdd: None,
+            count: num_bigint::BigUint::from(u8::from(!crate::formula::has_empty_clause(formula))),
+            peak_pairs: 0,
+            preprocessing: PreprocessReport::default(),
+            compile_ms: 0,
+            answered_by: AnsweredBy::Preprocessing,
+        });
+    }
     let attempt = crate::frontend::compile_frontend(formula, run.config, run.deadline)
         .map_err(Error::stage_failed("compile preprocessing"))?;
     compile_attempt(run, attempt)
@@ -97,7 +111,7 @@ fn compile_attempt(run: &Run<'_>, attempt: CompileFrontendAttempt) -> Result<Com
         give_up.report();
         Error::from(give_up)
     })?;
-    Ok(CompileAnswer { tdd, count, peak_pairs: peak, preprocessing, compile_ms, answered_by })
+    Ok(CompileAnswer { tdd: Some(tdd), count, peak_pairs: peak, preprocessing, compile_ms, answered_by })
 }
 
 /// Compile `reduced` on the frontend's vtree, `built`, and when that compile

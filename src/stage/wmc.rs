@@ -82,6 +82,16 @@ pub(crate) fn run_wmc_count(
     let program_deadline = run.deadline;
     // The domain decides which exact-only rewrites can run, so the log says it.
     eprintln!("[wmc] arithmetic: log (bounded)");
+    // vitri refuses a formula over no variables. Its one model, the empty
+    // assignment, weighs 1; with an empty clause it has none.
+    if formula.num_vars() == 0 {
+        eprintln!("[wmc] the formula declares no variables");
+        return Ok(if crate::formula::has_empty_clause(formula) {
+            WeightedCount::Unsatisfiable
+        } else {
+            WeightedCount::Satisfiable(weight_value(num_rational::BigRational::from_integer(1.into())))
+        });
+    }
     // The declared table as vitri reads it: its count chain resolves every
     // literal the table leaves out.
     let orig_table = declared_weights.cloned().unwrap_or_default();

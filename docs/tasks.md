@@ -97,7 +97,9 @@ whose second value would otherwise replace the first.
 every mode.
 
 - **`--save-tdd`** only makes sense for a compile: a counting run compiles a
-  preprocessed formula whose diagram does not carry the reported count.
+  preprocessed formula whose diagram does not carry the reported count. A
+  formula over no variables (`p cnf 0 0`) is counted in every mode but has
+  no diagram, so `--save-tdd` on it fails after the count.
 - **`--preprocess none`** turns off vitri's simplification of the formula
   before the compile; `full`, the default, runs it. The counting cascade of
   `mc` and `wmc` runs Arjun's reduction either way. The projected counts

@@ -208,6 +208,13 @@ fn reduction(outcome: Option<&vitri::bundle::StageOutcome>) -> Option<Reduction>
 /// The compile clock starts here, so `compile_ms` leaves out the
 /// preprocessing and Arjun that [`count_mc`] runs first.
 pub(crate) fn run_mc_count(run: &Run<'_>, formula: &CnfFormula) -> Result<McAnswer, crate::Error> {
+    // vitri refuses a formula over no variables, and its count needs no
+    // compile: one model, none with an empty clause.
+    if formula.num_vars() == 0 {
+        let satisfiable = !crate::formula::has_empty_clause(formula);
+        eprintln!("[mc] the formula declares no variables");
+        return Ok(settled(num_bigint::BigUint::from(u8::from(satisfiable))));
+    }
     eprintln!("[mc] preprocessing: start");
     let clock = crate::work::CompileClock::start(&run.config.work);
     // The stage that gave up has already said so on stderr, and there is no
@@ -234,6 +241,19 @@ pub(crate) fn run_mc_count(run: &Run<'_>, formula: &CnfFormula) -> Result<McAnsw
             cascade_ms: out.cascade_ms,
         },
     })
+}
+
+/// The answer of a count settled before any compile: no peak, no compile time
+/// and no cascade.
+fn settled(count: num_bigint::BigUint) -> McAnswer {
+    McAnswer {
+        count,
+        peak_pairs: 0,
+        preprocessing: PreprocessReport::of(&vitri::bundle::PreprocessTelemetry::default()),
+        compile_ms: 0,
+        vtrees: None,
+        attribution: Attribution { answered_by: AnsweredBy::Preprocessing, reduction: None, arjun_ms: None, cascade_ms: None },
+    }
 }
 
 /// The tree the cascade's answering route compiled on, by its spec: `first`,
@@ -265,29 +285,13 @@ pub(crate) fn run_mc_bundle(
 ) -> Result<McAnswer, crate::Error> {
     let lift_pow2 = record.count_lift_pow2 as usize;
     let preprocessing = PreprocessReport::of(&vitri::bundle::PreprocessTelemetry::default());
-    // Preprocessing that settles the count leaves nothing to compile: no peak,
-    // no compile time and no cascade.
-    if record.unsat || reduced.num_vars() == 0 {
-        let count = if record.unsat {
-            eprintln!("[mc] preprocessing: refuted the formula");
-            num_bigint::BigUint::from(0u32)
-        } else {
-            eprintln!("[mc] preprocessing: resolved every variable — the count is 2^{lift_pow2}");
-            num_bigint::BigUint::from(1u32) << lift_pow2
-        };
-        return Ok(McAnswer {
-            count,
-            peak_pairs: 0,
-            preprocessing,
-            compile_ms: 0,
-            vtrees: None,
-            attribution: Attribution {
-                answered_by: AnsweredBy::Preprocessing,
-                reduction: None,
-                arjun_ms: None,
-                cascade_ms: None,
-            },
-        });
+    if record.unsat {
+        eprintln!("[mc] preprocessing: refuted the formula");
+        return Ok(settled(num_bigint::BigUint::ZERO));
+    }
+    if reduced.num_vars() == 0 {
+        eprintln!("[mc] preprocessing: resolved every variable — the count is 2^{lift_pow2}");
+        return Ok(settled(num_bigint::BigUint::from(1u32) << lift_pow2));
     }
     eprintln!("[vtree] {}", run.config.vtree_name());
     eprintln!("[mc] compile: start");

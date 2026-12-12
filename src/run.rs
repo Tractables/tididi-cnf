@@ -169,7 +169,8 @@ impl Answer {
 
     /// The compiled diagram, over every variable the formula declares, in the
     /// [`Mode::Compile`] mode; `None` in the counting modes, which count
-    /// without keeping one. [`tididi::io::save_tdd`] writes it, as the
+    /// without keeping one, and for a formula over no variables, which has no
+    /// vtree to build one on. [`tididi::io::save_tdd`] writes it, as the
     /// binary's `--save-tdd` does.
     pub fn diagram(&self) -> Option<&Tdd> {
         self.diagram.as_ref()
