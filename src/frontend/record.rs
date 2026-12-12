@@ -149,7 +149,9 @@ pub(crate) fn is_all_constants(expansion: &VariableExpansion) -> bool {
 /// so every literal names a reduced variable and each reduced variable is the
 /// value of at least its own representative, and a refuted record carries the
 /// identity. So every original lands in exactly one of the classes, the
-/// constants and the free variables, and no class is empty.
+/// constants and the free variables, and no class is empty. A bundle's
+/// record, which did not come from this run's vitri call, is checked for
+/// that when the bundle is read.
 pub(crate) fn original_expansion(
     record: &vitri::bundle::PreprocessRecord,
     reduced_num_vars: u32,

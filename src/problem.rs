@@ -157,7 +157,8 @@ impl Domain for Weighted {
     ) -> (Self::Weights, Self::Lift) {
         // A weighted record's lift is `weight_lift` alone: vitri writes its
         // power-of-two half as 0, and prints the lift from a `BigRational`,
-        // so the string always parses back.
+        // so the string always parses back; a bundle's record is checked
+        // when the bundle is read.
         let lift = vitri::cnf::parse_rational_weight(&record.weight_lift)
             .expect("vitri writes weight_lift as an exact rational");
         (reduced_weights(record, num_vars), lift)
@@ -169,7 +170,8 @@ impl Domain for Weighted {
 /// every weighted record but a refuted one, which is read as unsatisfiable
 /// before this, and lists both literals of every reduced variable, each as an
 /// exact `numerator/denominator`, so the rows read through vitri's own weight
-/// table cover the reduced formula.
+/// table cover the reduced formula. A bundle's record is checked for the
+/// table and its rationals when the bundle is read.
 fn reduced_weights(
     record: &vitri::bundle::PreprocessRecord,
     reduced_num_vars: u32,

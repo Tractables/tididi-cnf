@@ -51,6 +51,9 @@ pub(super) fn read_bundle(dir: &Path) -> Result<Bundle, Error> {
             reduced.num_vars(),
         )));
     }
+    if let Some(misfit) = record_misfit(&record, reduced.num_vars()) {
+        return Err(Error::Input(format!("{} {misfit}", dir.join("preprocess.json").display())));
+    }
     if let Some(line) = undescribed_header(&meta, &record) {
         return Err(Error::Input(format!(
             "{} has {line}, which {} does not describe",
@@ -66,6 +69,57 @@ pub(super) fn read_bundle(dir: &Path) -> Result<Bundle, Error> {
         FrontendVtree::Built(read_vtree_build(dir, &reduced)?)
     };
     Ok(Bundle { reduced, meta, record, vtree })
+}
+
+/// What in the record does not fit a reduced formula over `reduced_num_vars`
+/// variables, if anything: the parts the run reads without a check of its
+/// own. A compile record's original map has one entry per original variable,
+/// each literal names a reduced variable, and every reduced variable is the
+/// value of some original. A weighted record that is not refuted has a lift
+/// and reduced weights that read as exact rationals.
+fn record_misfit(record: &PreprocessRecord, reduced_num_vars: u32) -> Option<String> {
+    use vitri::cnf::{Mode, parse_rational_weight};
+    use vitri::preprocess::OriginalTarget;
+    if record.mode == Mode::Compile {
+        let Some(map) = record.original_to_reduced_dimacs.as_ref() else {
+            return Some("is a compile record with no original map".to_owned());
+        };
+        if map.len() != record.original_num_vars as usize {
+            return Some(format!(
+                "maps {} original variables, but names {}",
+                map.len(),
+                record.original_num_vars
+            ));
+        }
+        let mut valued = vec![false; reduced_num_vars as usize];
+        for (original, target) in map.iter().enumerate() {
+            if let OriginalTarget::Literal(literal) = target {
+                let Some(seen) = (literal.unsigned_abs() as usize).checked_sub(1).and_then(|r| valued.get_mut(r))
+                else {
+                    return Some(format!(
+                        "maps original variable {} to {literal}, which is no literal of the reduced formula",
+                        original + 1
+                    ));
+                };
+                *seen = true;
+            }
+        }
+        if let Some(r) = valued.iter().position(|&seen| !seen) {
+            return Some(format!("maps no original variable to reduced variable {}", r + 1));
+        }
+    }
+    if matches!(record.mode, Mode::Wmc | Mode::Pwmc) && !record.unsat {
+        if parse_rational_weight(&record.weight_lift).is_err() {
+            return Some(format!("has weight_lift {:?}, which is no rational", record.weight_lift));
+        }
+        let Some(weights) = record.reduced_weights.as_ref() else {
+            return Some("is a weighted record with no reduced weights".to_owned());
+        };
+        if let Some(row) = weights.iter().find(|row| parse_rational_weight(&row.weight).is_err()) {
+            return Some(format!("weighs literal {} {:?}, which is no rational", row.literal, row.weight));
+        }
+    }
+    None
 }
 
 /// The header line of `reduced.cnf` that its record does not describe, if

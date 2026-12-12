@@ -117,3 +117,57 @@ fn a_header_line_the_record_does_not_describe_is_refused() {
         assert!(message.contains(named) && message.contains("preprocess.json"), "{message}");
     }
 }
+
+/// A change to a record's JSON, named for the directory of its bundle.
+type RecordEdit = (&'static str, fn(&mut serde_json::Value));
+
+/// `dir`'s `preprocess.json` with `edit` applied to its JSON.
+fn edit_record(dir: &std::path::Path, edit: impl FnOnce(&mut serde_json::Value)) {
+    let path = dir.join("preprocess.json");
+    let mut record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    edit(&mut record);
+    std::fs::write(&path, serde_json::to_string(&record).unwrap()).unwrap();
+}
+
+/// Run the bundle in `dir` through the library's `count` and expect it
+/// refused as input; a panic fails the test.
+fn refused_as_input(dir: &std::path::Path) {
+    match crate::count(dir, None, &crate::Limits::default()) {
+        Err(Error::Input(_)) => {}
+        other => panic!("expected an input error, got {:?}", other.map(|answer| answer.count().clone())),
+    }
+}
+
+/// A compile record whose original map does not fit `reduced.cnf` is refused
+/// as input, not read past its end: a literal that names no reduced variable,
+/// a reduced variable no original maps to, a map shorter than the original.
+#[test]
+fn a_compile_map_that_does_not_fit_the_reduced_formula_is_refused() {
+    let edits: [RecordEdit; 4] = [
+        ("past_the_end", |record| record["original_to_reduced_dimacs"][0] = serde_json::json!(9)),
+        ("zero", |record| record["original_to_reduced_dimacs"][0] = serde_json::json!(0)),
+        ("unvalued", |record| record["original_to_reduced_dimacs"][0] = serde_json::json!(2)),
+        ("short", |record| record["original_num_vars"] = serde_json::json!(5)),
+    ];
+    for (name, edit) in edits {
+        let dir = bundle_of(TWO_COMPONENTS, r#"{"mode": "compile", "simplify": false}"#, &format!("map_{name}"));
+        edit_record(&dir, edit);
+        refused_as_input(&dir);
+    }
+}
+
+/// A weighted record whose lift or a reduced weight is not a rational is
+/// refused as input.
+#[test]
+fn a_weighted_record_with_an_unreadable_rational_is_refused() {
+    let dimacs = "p cnf 4 2\nc p weight 1 0.3 0\n1 2 0\n3 -4 0\n";
+    let edits: [RecordEdit; 2] = [
+        ("lift", |record| record["weight_lift"] = serde_json::json!("not a number")),
+        ("weight", |record| record["reduced_weights"][0]["weight"] = serde_json::json!("three")),
+    ];
+    for (name, edit) in edits {
+        let dir = bundle_of(dimacs, r#"{"mode": "wmc", "simplify": false, "arjun": false}"#, &format!("rational_{name}"));
+        edit_record(&dir, edit);
+        refused_as_input(&dir);
+    }
+}
