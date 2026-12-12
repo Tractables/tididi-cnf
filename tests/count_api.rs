@@ -368,6 +368,37 @@ fn a_formula_over_no_variables_is_counted_in_every_mode() {
     }
 }
 
+/// Whether the run calls `dimacs`, in the mode its header names, satisfiable.
+fn satisfiable(dimacs: &str) -> bool {
+    let formula = parse_dimacs(dimacs.as_bytes()).unwrap();
+    count(formula, None, &Limits { time_limit_ms: Some(30_000), ..Limits::default() }).unwrap().satisfiable()
+}
+
+/// A weight of 0 can make a satisfiable formula weigh 0, and the verdict is
+/// still that it has a model. Here x1 is forced true and weighs 0, so the
+/// projected weighted count is 0. A preprocessing that reads the zero weight
+/// as a refutation calls the formula unsatisfiable.
+#[test]
+#[ignore = "needs the vitri fix that keeps zero weights from reading as a refutation"]
+fn a_projected_weighted_count_of_zero_keeps_the_formula_satisfiable() {
+    let dimacs = "p cnf 2 2\nc t pwmc\nc p show 1 0\nc p weight 1 0 0\nc p weight -1 1 0\n1 2 0\n1 -2 0\n";
+    assert!(satisfiable(dimacs), "the formula has a model (x1 = true)");
+}
+
+/// The same for a weighted count, through the Arjun attempt: x8 is forced,
+/// so x7 and x2 are false, and ¬x2 weighs 0.
+#[test]
+#[ignore = "needs the vitri fix that keeps zero weights from reading as a refutation"]
+fn a_weighted_count_of_zero_keeps_the_formula_satisfiable() {
+    let weights = "c p weight 1 1/2 0\nc p weight -1 1/1 0\nc p weight 2 3/10 0\nc p weight -2 0/1 0\n\
+                   c p weight 3 3/10 0\nc p weight -3 2/1 0\nc p weight 4 1/2 0\nc p weight -4 -1/2 0\n\
+                   c p weight 5 1/2 0\nc p weight -5 -1/2 0\nc p weight 6 7/10 0\nc p weight -6 -1/2 0\n\
+                   c p weight 7 -1/2 0\nc p weight -7 -1/2 0\nc p weight 8 3/10 0\nc p weight -8 2/1 0\n\
+                   c p weight 9 1/1 0\nc p weight -9 0/1 0\nc p weight 10 -1/2 0\nc p weight -10 1/1 0\n";
+    let dimacs = format!("p cnf 10 3\nc t wmc\n{weights}7 -8 -2 0\n-7 -8 0\n8 0\n");
+    assert!(satisfiable(&dimacs), "the formula has a model");
+}
+
 /// A record without the fields that read the clock, and without the counts
 /// and hashes of the budgeted stages, which move with the time they got.
 fn without_readings(record: serde_json::Value) -> serde_json::Value {
