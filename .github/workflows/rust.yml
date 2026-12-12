@@ -21,6 +21,14 @@ jobs:
     - name: Check versions
       run: python3 .github/scripts/check-versions.py
 
+    # The bindings keep their own lockfiles, which the builds below never read.
+    # This fails when one is out of step with its manifest or the root crate.
+    - name: Check the bindings' lockfiles
+      run: |
+        for m in bindings/*/Cargo.toml; do
+          cargo metadata --locked --format-version 1 --manifest-path "$m" > /dev/null
+        done
+
     - uses: ./.github/actions/install-prereqs
 
     - name: Cache Cargo builds
