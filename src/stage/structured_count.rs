@@ -132,13 +132,15 @@ type CompKey = (Vec<Vec<(u32, bool)>>, Vec<u32>, Vec<u32>, Vec<u32>);
 
 /// A successful shatter: a separator `S ⊆ show` whose removal splits the
 /// formula into independent components. The projected count equals
-/// `Σ over a∈{0,1}^|S| of Π_i w_i(a)` where `w_i` is each component's boundary
+/// `2^free_show · Σ over a∈{0,1}^|S| of Π_i w_i(a)` where `w_i` is each component's boundary
 /// count function ([`ShatterComponent::boundary_function`]). Sound because `S ⊆ show`, so
 /// conditioning on `S` partitions show-space into disjoint branches.
 pub(super) struct ShatterPlan {
     /// Separator vars (global ids), sorted ascending = canonical S-bit order.
     pub(super) separator: Vec<VarId>,
     pub(super) components: Vec<ShatterComponent>,
+    /// Show vars in no clause: in no component, each doubles the count.
+    pub(super) free_show: usize,
 }
 
 /// Gates for `detect_shatter`. Structured count only wins when the formula
@@ -187,8 +189,9 @@ pub(super) fn detect_shatter(
         .collect();
     show_by_occ.sort_by(|a, b| occ[b.idx()].cmp(&occ[a.idx()]).then(a.0.cmp(&b.0)));
 
+    let free_show = show.len() - show_by_occ.len();
     let limit = cfg.max_k.min(MAX_COUNT_TABLE_VARS).min(show_by_occ.len());
-    (1..=limit).find_map(|k| try_shatter_at(formula, show, &show_by_occ[..k], cfg))
+    (1..=limit).find_map(|k| try_shatter_at(formula, show, &show_by_occ[..k], cfg, free_show))
 }
 
 /// Test whether separator `sep` shatters `formula` into at least
@@ -198,6 +201,7 @@ fn try_shatter_at(
     show: &ShowSet,
     sep: &[VarId],
     cfg: &ShatterCfg,
+    free_show: usize,
 ) -> Option<ShatterPlan> {
     use std::collections::{HashMap, HashSet};
     use vitri::cnf::{Clause, detect_components_in};
@@ -244,7 +248,7 @@ fn try_shatter_at(
         components.push(shatter_component(formula, &s_only, &sep_set, show, &sep_bit));
     }
 
-    Some(ShatterPlan { separator: sep.to_vec(), components })
+    Some(ShatterPlan { separator: sep.to_vec(), components, free_show })
 }
 
 /// Extract the component made of `formula`'s clauses at `clauses` and classify
@@ -344,7 +348,7 @@ pub(super) fn structured_count_with(
         }
         total += prod;
     }
-    Some(total)
+    Some(total << plan.free_show)
 }
 
 #[cfg(test)]

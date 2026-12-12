@@ -338,6 +338,19 @@ fn the_binary_answers_as_the_library_does() {
     }
 }
 
+/// The pmc shatter stage runs first, on the raw formula, and its components
+/// hold only the show variables that occur: a show variable in no clause
+/// still doubles the count. Separator {1} leaves (1∨2)(1∨3)(1∨4) as three
+/// components; the projection onto {1, 2, 3, 4} has 9 assignments, and the
+/// free show variable 5 doubles them.
+#[test]
+fn a_projected_count_doubles_for_a_show_variable_in_no_clause() {
+    let dimacs = "p cnf 5 3\nc t pmc\nc p show 1 2 3 4 5 0\n1 2 0\n1 3 0\n1 4 0\n";
+    let formula = parse_dimacs(dimacs.as_bytes()).unwrap();
+    let answer = count(formula, Some(Mode::Pmc), &Limits { time_limit_ms: Some(30_000), ..Limits::default() });
+    assert_eq!(answer.unwrap().count(), &integer(18));
+}
+
 /// A record without the fields that read the clock, and without the counts
 /// and hashes of the budgeted stages, which move with the time they got.
 fn without_readings(record: serde_json::Value) -> serde_json::Value {

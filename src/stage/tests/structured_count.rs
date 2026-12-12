@@ -135,3 +135,22 @@ fn detect_and_count_matches_bruteforce() {
     let want = brute_projected_count(&formula, show.iter_vars().map(|v| v.idx()));
     assert_eq!(total, want, "structured count != brute projected count");
 }
+
+/// A show variable that occurs in no clause is in no component of the shatter
+/// plan, and still doubles the count. Separator {1} splits
+/// `(1∨2)(1∨3)(1∨4)` into three one-variable components; show variable 5
+/// occurs nowhere. The projected count onto {1..5} is 9 · 2 = 18.
+#[test]
+fn shatter_counts_a_show_variable_in_no_clause() {
+    let eng = &Engine::new();
+    let formula = dimacs(5, &[&[1, 2][..], &[1, 3], &[1, 4]]);
+    let show = ShowSet::from_dimacs_ids(&[1, 2, 3, 4, 5]).unwrap();
+    let cfg = ShatterCfg { max_k: 24, min_components: 3, max_comp_frac: 0.5, max_comp_vars: 256 };
+    let plan = detect_shatter(&formula, &show, &cfg).expect("separator {1} leaves three components");
+    let total =
+        structured_count_with(eng, Default::default(), &plan, |f| Some(Arc::new(Vtree::balanced(f.num_vars().max(1)))))
+            .unwrap();
+    let want = brute_projected_count(&formula, show.iter_vars().map(|v| v.idx()));
+    assert_eq!(want, BigUint::from(18u32));
+    assert_eq!(total, want, "structured count != brute projected count");
+}
