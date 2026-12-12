@@ -128,6 +128,8 @@ the circuit back takes both files: parse the vtree, make it a home, then
 read the circuit over it.
 
 ```rust
+use tididi_cnf::tididi;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let vtree = tididi::Vtree::from_text(&std::fs::read_to_string("switches.tdd.vtree")?)?;
     let home = tididi::vtree::Home::new(vtree);

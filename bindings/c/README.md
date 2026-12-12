@@ -33,7 +33,8 @@ Each [release](https://github.com/Tractables/tididi-cnf/releases/latest) has a
 prebuilt package for x86-64 Linux: the header, the shared and static libraries,
 and a pkg-config file. Unpack it anywhere; it needs no Rust toolchain. The
 libraries load the system's GMP (`libgmp10` and `libgmpxx4ldbl` on Debian and
-Ubuntu) and need glibc 2.35 or later (Ubuntu 22.04, Debian 12 and newer).
+Ubuntu) and need glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9 and
+newer).
 
 ```sh
 tar xzf tididi-cnf-c-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
