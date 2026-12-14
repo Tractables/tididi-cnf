@@ -379,7 +379,6 @@ fn satisfiable(dimacs: &str) -> bool {
 /// projected weighted count is 0. A preprocessing that reads the zero weight
 /// as a refutation calls the formula unsatisfiable.
 #[test]
-#[ignore = "needs the vitri fix that keeps zero weights from reading as a refutation"]
 fn a_projected_weighted_count_of_zero_keeps_the_formula_satisfiable() {
     let dimacs = "p cnf 2 2\nc t pwmc\nc p show 1 0\nc p weight 1 0 0\nc p weight -1 1 0\n1 2 0\n1 -2 0\n";
     assert!(satisfiable(dimacs), "the formula has a model (x1 = true)");
@@ -388,7 +387,6 @@ fn a_projected_weighted_count_of_zero_keeps_the_formula_satisfiable() {
 /// The same for a weighted count, through the Arjun attempt: x8 is forced,
 /// so x7 and x2 are false, and ¬x2 weighs 0.
 #[test]
-#[ignore = "needs the vitri fix that keeps zero weights from reading as a refutation"]
 fn a_weighted_count_of_zero_keeps_the_formula_satisfiable() {
     let weights = "c p weight 1 1/2 0\nc p weight -1 1/1 0\nc p weight 2 3/10 0\nc p weight -2 0/1 0\n\
                    c p weight 3 3/10 0\nc p weight -3 2/1 0\nc p weight 4 1/2 0\nc p weight -4 -1/2 0\n\
