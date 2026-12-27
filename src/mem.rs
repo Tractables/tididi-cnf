@@ -15,7 +15,8 @@
 //! node.
 //!
 //! The global allocator is jemalloc behind [`PurgeOnRefusal`], which returns
-//! the held pages and asks once more when the kernel refuses a mapping.
+//! the held pages and asks once more when the kernel refuses a mapping, and
+//! asks for huge pages under large blocks ([`advise_huge_pages`]).
 //! Nothing may panic inside `GlobalAlloc::alloc`: `__rust_alloc` is
 //! `#[rustc_nounwind]`. A refused allocation panics at its call site through
 //! Rust's default handler instead, which is what lets the model count's
@@ -26,6 +27,7 @@ use tikv_jemalloc_ctl::stats::{allocated_mib, mapped_mib, retained_mib};
 
 use std::alloc::GlobalAlloc;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::MIB;
 
@@ -70,14 +72,18 @@ fn after_purge(again: impl FnOnce() -> *mut u8) -> *mut u8 {
 unsafe impl GlobalAlloc for PurgeOnRefusal {
     #[inline]
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        let p = unsafe { self.0.alloc(layout) };
-        if p.is_null() { after_purge(|| unsafe { self.0.alloc(layout) }) } else { p }
+        let mut p = unsafe { self.0.alloc(layout) };
+        if p.is_null() { p = after_purge(|| unsafe { self.0.alloc(layout) }) }
+        if layout.size() >= HUGE_PAGE && !p.is_null() { advise_huge_pages(p, layout.size()) }
+        p
     }
 
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
-        let p = unsafe { self.0.alloc_zeroed(layout) };
-        if p.is_null() { after_purge(|| unsafe { self.0.alloc_zeroed(layout) }) } else { p }
+        let mut p = unsafe { self.0.alloc_zeroed(layout) };
+        if p.is_null() { p = after_purge(|| unsafe { self.0.alloc_zeroed(layout) }) }
+        if layout.size() >= HUGE_PAGE && !p.is_null() { advise_huge_pages(p, layout.size()) }
+        p
     }
 
     #[inline]
@@ -87,9 +93,103 @@ unsafe impl GlobalAlloc for PurgeOnRefusal {
 
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
-        let p = unsafe { self.0.realloc(ptr, layout, new_size) };
-        if p.is_null() { after_purge(|| unsafe { self.0.realloc(ptr, layout, new_size) }) } else { p }
+        let grows_large = new_size >= HUGE_PAGE && new_size > layout.size();
+        let grow = || unsafe {
+            if grows_large { self.grow_large(ptr, layout, new_size) } else { self.0.realloc(ptr, layout, new_size) }
+        };
+        let p = grow();
+        if p.is_null() { after_purge(grow) } else { p }
     }
+}
+
+impl PurgeOnRefusal {
+    /// `realloc` to a larger block of at least [`HUGE_PAGE`] bytes. jemalloc's
+    /// own would copy into a new block, faulting it in, before the block could
+    /// be advised.
+    ///
+    /// # Safety
+    /// As for [`GlobalAlloc::realloc`].
+    unsafe fn grow_large(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        // Safety: `ptr` is a live block of `layout`, which `xallocx` grows in
+        // place or leaves as it is; the new block is disjoint from it and
+        // holds more than `layout.size()` bytes.
+        unsafe {
+            let flags = tikv_jemalloc_sys::MALLOCX_ALIGN(layout.align());
+            if tikv_jemalloc_sys::xallocx(ptr.cast(), new_size, 0, flags) >= new_size {
+                advise_huge_pages(ptr, new_size);
+                return ptr;
+            }
+            let p = self.0.alloc(std::alloc::Layout::from_size_align_unchecked(new_size, layout.align()));
+            if !p.is_null() {
+                advise_huge_pages(p, new_size);
+                std::ptr::copy_nonoverlapping(ptr, p, layout.size());
+                self.0.dealloc(ptr, layout);
+            }
+            p
+        }
+    }
+}
+
+/// The size of a transparent huge page on x86-64, and of the smallest block
+/// that asks for them.
+const HUGE_PAGE: usize = 2 << 20;
+
+/// Whether large blocks still ask for huge pages; cleared for good by
+/// [`advise_huge_pages`].
+static HUGE_PAGES: AtomicBool = AtomicBool::new(true);
+
+/// Ask for huge pages under the block of `size` bytes at `p`, which the
+/// kernel then faults in 2 MiB at a time where it would take 4 KiB. Only large
+/// blocks ask: under every mapping (jemalloc's `thp:always`), huge pages also
+/// fill the parts of small blocks that nothing writes, which raises the peak.
+///
+/// With free memory fragmented, such a fault first compacts memory, and may
+/// still end with a small page. So no block asks after [`kernel_stalls`].
+///
+/// Neither allocates nor panics.
+#[cfg(target_os = "linux")]
+#[cold]
+#[inline(never)]
+fn advise_huge_pages(p: *mut u8, size: usize) {
+    if !HUGE_PAGES.load(Ordering::Relaxed) {
+        return;
+    }
+    // Safety: a zeroed `rusage` is valid, and `getrusage` writes no more than
+    // the one it is given.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+        usage
+    };
+    let micros = |t: libc::timeval| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64;
+    if kernel_stalls(micros(usage.ru_stime), micros(usage.ru_utime), usage.ru_maxrss as u64) {
+        HUGE_PAGES.store(false, Ordering::Relaxed);
+        return;
+    }
+    // Safety: the advice leaves the contents as they are. It covers the block
+    // and the rest of its first and last pages, which belong to its extent. A
+    // kernel without huge pages refuses it, which changes nothing.
+    unsafe {
+        let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
+        let start = p as usize & !(page - 1);
+        libc::madvise(start as *mut libc::c_void, p as usize + size - start, libc::MADV_HUGEPAGE);
+    }
+}
+
+/// Huge pages on request are Linux's.
+#[cfg(not(target_os = "linux"))]
+fn advise_huge_pages(_: *mut u8, _: usize) {}
+
+/// Whether a process with these figures (its system and user time in
+/// microseconds, its peak resident size in KiB) loses time to compaction: the
+/// kernel has had a tenth of a second, a quarter of the processor time, and
+/// half a nanosecond for each byte resident, where filling huge pages takes it
+/// a tenth to a quarter of one. The share alone would hold while a process
+/// first fills its memory, and the time a byte alone in one that maps and
+/// unmaps small blocks all along.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kernel_stalls(system: u64, user: u64, peak_kib: u64) -> bool {
+    system > 100_000 && system > user / 3 && system > peak_kib / 2
 }
 
 /// jemalloc startup config: `retain:false`, and freed pages kept for reuse.

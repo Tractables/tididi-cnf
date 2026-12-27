@@ -1,4 +1,4 @@
-use super::{in_use_bytes, mapped_bytes, purge_all_arenas, rlimit_as_new_soft, set_rlimit_as_bytes, HeapStats};
+use super::{in_use_bytes, kernel_stalls, mapped_bytes, purge_all_arenas, rlimit_as_new_soft, set_rlimit_as_bytes, HeapStats};
 use crate::MIB;
 
 // A stand-in for `RLIM_INFINITY`; the function treats `inf` purely as an
@@ -76,4 +76,50 @@ fn a_request_refused_with_pages_held_succeeds_after_the_purge() {
     assert!(set_rlimit_as_bytes(pages * page + size as u64 / 2), "lower RLIMIT_AS");
     let mut larger: Vec<u8> = Vec::new();
     assert!(larger.try_reserve_exact(size + size / 4).is_ok(), "the request was refused after the purge");
+}
+
+#[test]
+fn huge_pages_stop_where_the_kernel_takes_the_time() {
+    let gib = 1 << 20; // in KiB
+    // Eight gigabytes filled in huge pages, then in failed compactions.
+    assert!(!kernel_stalls(900_000, 2_000_000, 8 * gib));
+    assert!(kernel_stalls(6_000_000, 9_000_000, 8 * gib));
+    // Small mappings made and dropped all along a long search.
+    assert!(!kernel_stalls(700_000, 14_000_000, gib));
+    // The clock's few ticks at the start.
+    assert!(!kernel_stalls(50_000, 10_000, 16 * 1024));
+}
+
+/// In a child process, since the times that end the advice are the process's:
+/// a block that grows past a huge page's size keeps its contents, and its
+/// mapping carries the advice.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_block_grown_large_asks_for_huge_pages() {
+    const CHILD: &str = "TIDIDI_CNF_TEST_HUGE_PAGES";
+    if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
+        return;
+    }
+    if std::env::var_os(CHILD).is_none() {
+        let exe = std::env::current_exe().expect("test binary");
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "mem::tests::a_block_grown_large_asks_for_huge_pages", "--test-threads=1", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the child");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "child: {text}");
+        return;
+    }
+    let mut block: Vec<u64> = (0..1 << 16).collect();
+    block.reserve_exact((32 * MIB as usize) / 8);
+    assert!(block.iter().copied().eq(0..1 << 16));
+    let middle = block.as_ptr() as usize + 16 * MIB as usize;
+    let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps");
+    let holds = |line: &str| {
+        let (from, to) = line.split_whitespace().next()?.split_once('-')?;
+        Some(usize::from_str_radix(from, 16).ok()? <= middle && middle < usize::from_str_radix(to, 16).ok()?)
+    };
+    let flags = smaps.lines().skip_while(|l| holds(l) != Some(true)).find(|l| l.starts_with("VmFlags:")).expect("the block's mapping");
+    assert!(flags.split_whitespace().any(|f| f == "hg"), "{flags}");
 }
