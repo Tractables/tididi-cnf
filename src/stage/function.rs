@@ -132,8 +132,11 @@ fn compile_attempt(run: &Run<'_>, attempt: CompileFrontendAttempt) -> Result<Com
 /// no time. So where the retry applies, a first compile whose footprint nears
 /// the address-space limit ([`crate::mem::footprint_near_limit`]) stops once
 /// [`RETRY_RESERVE`] of the time left at its start remains, and that stop
-/// gets the retry. The retry runs to the
-/// run's wall, and a retry that gives up is the run's
+/// gets the retry. A diagram the library stores in few bytes a pair can also
+/// grow long past what the bisection needs before memory runs out, so a
+/// conjunction of the first compile stops at a number of output pairs
+/// ([`pair_mark`]), which no layout moves. The retry has no such mark and runs
+/// to the run's wall, and a retry that gives up is the run's
 /// give-up: the circuit is the answer, so there is no cheaper stage to fall
 /// back to.
 ///
@@ -148,13 +151,18 @@ fn compile_with_retry(
 ) -> Result<(Compiled, AnsweredBy), Error> {
     let now = Instant::now();
     let retry = bisect_retry_applies(run.config.explicit_vtree(), pick, run.deadline, now);
-    let first = match compile_on(run, reduced, built, retry_cut(retry, run.deadline, now)) {
+    let until_retry = CompileRun {
+        retry_cut: retry_cut(retry, run.deadline, now),
+        pair_mark: pair_mark(retry, crate::mem::rlimit_as_bytes()),
+        ..run.compile
+    };
+    let first = match compile_on(run, reduced, built, until_retry) {
         Ok(compiled) => return Ok((compiled, AnsweredBy::Compile)),
         Err(first) => first,
     };
     let built = retry_on_bisection(run, reduced, pick, &first, run.deadline, run.deadline, "[compile]")?;
     run.started_on.replace(Some(crate::output::ChosenTree::of_spec(RETRY_VTREE_SPEC)));
-    let retried = compile_on(run, reduced, built, None)?;
+    let retried = compile_on(run, reduced, built, run.compile)?;
     Ok((retried, AnsweredBy::BisectRetry))
 }
 
@@ -173,21 +181,33 @@ fn retry_cut(retry: bool, deadline: Option<Instant>, now: Instant) -> Option<Ins
     Some(deadline - deadline.saturating_duration_since(now).mul_f64(RETRY_RESERVE))
 }
 
+/// The address space behind each output pair of the plain compile's pair mark
+/// ([`pair_mark`]): a list of 8-byte pairs takes this much while it doubles,
+/// the old copy beside the new.
+const RETRY_MARK_BYTES: u64 = 24;
+
+/// The pair mark ([`CompileRun::pair_mark`]) of the plain compile on its first
+/// tree under an address-space limit of `limit` bytes: one pair for each
+/// [`RETRY_MARK_BYTES`], when a `retry` follows a give-up and there is a
+/// limit.
+fn pair_mark(retry: bool, limit: Option<u64>) -> Option<u64> {
+    limit.filter(|_| retry).map(|bytes| bytes / RETRY_MARK_BYTES)
+}
+
 /// One compile of `reduced` on `built`, its component vtrees as the plan and
-/// its implied clauses conjoined, to the run's wall or the `retry_cut`
-/// ([`CompileRun::retry_cut`]), under panic isolation. The vtrees are
-/// dropped when it returns.
+/// its implied clauses conjoined, to the run's wall or an earlier stop
+/// `settings` name, under panic isolation. The vtrees are dropped when it
+/// returns.
 fn compile_on(
     run: &Run<'_>,
     reduced: &CnfFormula,
     built: VtreeBuild,
-    retry_cut: Option<Instant>,
+    settings: CompileRun<'_>,
 ) -> Result<Compiled, Stopped> {
     let plan = ComponentPlan::from_components(built.components.as_deref());
     let options = CompileOptions { plan, deadline: run.deadline, ..CompileOptions::default() };
-    let run_with_cut = CompileRun { retry_cut, ..run.compile };
     compiled(run, "[compile] compile", || {
-        reported(compile_with(run.eng, &built.conjoined(reduced), &built.root, options, run_with_cut))
+        reported(compile_with(run.eng, &built.conjoined(reduced), &built.root, options, settings))
     })
 }
 

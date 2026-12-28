@@ -37,6 +37,7 @@ use std::time::Instant;
 
 use num_bigint::BigUint;
 use tididi::{Engine, OperationError};
+use tididi::limits::StopAt;
 use tididi::diagram::{Arithmetic, RationalWeights, Tdd, WeightValue, Weights};
 use tididi::vtree::{VarId, Vtree};
 use vitri::cnf::CnfFormula;
@@ -92,6 +93,11 @@ pub(crate) struct CompileRun<'a> {
     /// ([`crate::mem::footprint_near_limit`]), so that a retry gets the time
     /// after it; `None` runs to the deadline.
     pub(crate) retry_cut: Option<std::time::Instant>,
+    /// The output pairs at which a conjunction of the compile is stopped, as
+    /// [`OperationError::OutputCap`] would stop it, so that a retry on another
+    /// vtree starts there whatever the library's bytes per pair; `None` sets
+    /// no such mark.
+    pub(crate) pair_mark: Option<u64>,
     /// The marked gates of the formula, which each component's compile
     /// evaluates in place of their variables ([`gates`]); a plain model
     /// count's, when vitri marked some.
@@ -142,6 +148,7 @@ impl GiveUp {
     ///
     /// On any other error: invalid operands are a compiler bug, not a stop.
     pub(crate) fn from_operation(eng: &Engine, e: OperationError) -> Self {
+        let e = if e == OperationError::Stopped && past_pair_mark(eng) { OperationError::OutputCap } else { e };
         match e {
             OperationError::OverBudget | OperationError::OutputCap | OperationError::WideCoefficient => {
                 let meters = eng.limits().meters();
@@ -169,6 +176,13 @@ impl GiveUp {
             eprintln!("[compile] stopped: {self}");
         }
     }
+}
+
+/// Whether the operation that just stopped had reached the pair mark
+/// ([`CompileRun::pair_mark`]) armed on `eng`.
+fn past_pair_mark(eng: &Engine) -> bool {
+    let mark = eng.limits().armed().stop_rules().after_pairs;
+    mark.is_some_and(|(pairs, _)| eng.limits().meters().pairs_in_flight >= pairs)
 }
 
 /// A compile whose inputs the crate built, as its caller reads it: a give-up
@@ -461,6 +475,12 @@ pub(crate) fn compile_with(
     // The apply-level deadline, whose Drop restores the previous value on every
     // return and panic path.
     let _apply_deadline = deadline_scope(eng, deadline);
+    let _pair_mark = run.pair_mark.map(|pairs| {
+        eng.limits().edit(|config| {
+            let rules = config.stop_rules().with_after_pairs(Some((pairs, StopAt::WorkUnits(0))));
+            config.with_stop_rules(rules)
+        })
+    });
 
     component::check_vtree(formula.num_vars(), vtree)?;
     if let ComponentPlan::Split(components) = plan {

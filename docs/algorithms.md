@@ -206,17 +206,19 @@ names the one that answered ([`stats.md`](stats.md)).
   the portfolio's pick while another tree compiles in a small fraction of it.
 - **Bisection retry** (`bisect-retry`). When a `compile` runs out of memory
   with time left, it compiles once more on vitri's hypergraph bisection,
-  `hypergraph-bisect:imbalance=0.40`, unless the portfolio's pick already was
-  a `hypergraph-bisect` tree. On some formulas the diagram keeps growing on
-  the pick without an apply being refused, so a compile on the pick whose
-  footprint has reached 60% of the address-space limit also stops once a
-  quarter of the time left at its start remains, and that stop gets the
-  retry too. The retry builds its tree in the time left, and one that
-  cannot finish the tree gives up. Nothing follows the retry. Under
-  `mc` the same retry is the first fallback when the first compile runs out
-  of memory: it compiles the same formula on the bisection, and when another
-  fallback follows it stops after a quarter of the time limit, leaving the
-  rest to that fallback.
+  `hypergraph-bisect:imbalance=0.40`, unless the portfolio's pick already was a
+  `hypergraph-bisect` tree. On some formulas the diagram keeps growing on the
+  pick without an apply being refused, so a compile on the pick whose footprint
+  has reached 60% of the address-space limit also stops once a quarter of the
+  time left at its start remains, and that stop gets the retry too. So does a
+  conjunction on the pick that reaches one output pair for every 24 bytes of
+  the address-space limit, which stops the compile there however little memory
+  the library stores a pair in. The retry builds its tree in the time left, and
+  one that cannot finish the tree gives up. Nothing follows the retry. Under
+  `mc` the same retry is the first fallback when the first compile runs out of
+  memory: it compiles the same formula on the bisection, and when another
+  fallback follows it stops after a quarter of the time limit, leaving the rest
+  to that fallback.
 - **Monotone reduction** (`monotone-reduction`). Under `mc`, the run asks
   vitri to skip Arjun on a monotone formula, one in which every variable
   occurs in one polarity only: its compile usually answers sooner without the

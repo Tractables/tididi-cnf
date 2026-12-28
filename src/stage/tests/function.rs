@@ -82,3 +82,35 @@ fn a_compile_out_of_memory_on_its_vtree_answers_on_the_bisection() {
         );
     });
 }
+
+/// The pair mark is a share of the address-space limit; a run with no retry
+/// to follow, or no limit, has none.
+#[test]
+fn the_pair_mark_follows_the_memory_limit() {
+    assert_eq!(pair_mark(true, Some(RETRY_MARK_BYTES * 1000)), Some(1000));
+    assert_eq!(pair_mark(false, Some(RETRY_MARK_BYTES * 1000)), None);
+    assert_eq!(pair_mark(true, None), None);
+}
+
+/// A compile whose conjunction reaches its pair mark stops there as one that
+/// reached a size cap, with no memory limit and no deadline of its own, and
+/// one that stays under the mark is not touched. The mark ends with the
+/// compile.
+#[test]
+fn a_compile_stops_at_its_pair_mark() {
+    let formula = paired(16);
+    let context = Arc::new(tididi::Context::new());
+    context.run(|eng| {
+        let config = crate::test_support::minimal_config();
+        let run = crate::test_support::run(eng, &config);
+        let on_linear = |pair_mark| {
+            let root = crate::vtree::build_vtree(&formula, "linear", &VtreeOptions::default()).unwrap();
+            let built = VtreeBuild { root, components: None, implied: Vec::new(), marks: None }.bind(&run);
+            compile_on(&run, &formula, built, CompileRun { pair_mark, ..run.compile })
+        };
+        let stopped = on_linear(Some(1 << 12)).err();
+        assert_eq!(stopped, Some(Stopped::Size));
+        assert!(on_linear(Some(1 << 40)).is_ok());
+        assert!(on_linear(None).is_ok());
+    });
+}
