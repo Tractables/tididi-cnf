@@ -72,7 +72,7 @@ fn implied_clauses_follow_the_components_own_and_keep_its_count() {
     assert_eq!(scratch.sub().clauses().len(), 3);
     assert_eq!(scratch.sub().clauses()[2], implied);
 
-    let balanced = |sub: &CnfFormula| Some(Arc::new(Vtree::balanced(sub.num_vars())));
+    let balanced = |_: usize, sub: &CnfFormula| Some(Arc::new(Vtree::balanced(sub.num_vars())));
     let (count, _) =
         crate::compile::model_count_streaming(eng, &formula, &split, balanced, None, None, CompileRun::default())
             .unwrap();

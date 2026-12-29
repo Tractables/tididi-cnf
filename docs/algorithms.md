@@ -181,6 +181,14 @@ result. A weighted compile weighs the whole home with the formula's table and
 each component's home with that table restated in the component's numbering,
 so the summed regions of a component move under equal weights.
 
+Components equal in their local numbering are compiled once. `Twins`
+(`src/compile/twins.rs`) hashes each component's clauses, forgotten variables
+and weights over its local variables and compares them in full on a match; a
+component equal to an earlier one, on an equal vtree, takes a copy of that
+one's diagram, transported onto its own variables. Implied clauses are left
+out of the comparison, since they change no model. Two components that are
+equal only after a reordering of their variables are compiled separately.
+
 Components must use independent vtrees: if they shared the full vtree,
 rotations during one component's compilation would corrupt sibling TDDs
 through stale identity levels and mismatched vtree `Arc`s.

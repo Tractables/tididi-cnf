@@ -83,6 +83,7 @@ impl BudgetedWork {
 
     /// The hashes of the formulas and of the vtrees the run's compiles
     /// started on, in the order they started; `None` when nothing compiled.
+    /// Equal components compile once, so they are in the hashes once.
     pub(crate) fn compiled_hashes(&self) -> (Option<u64>, Option<u64>) {
         (self.formulas.get(), self.vtrees.get())
     }

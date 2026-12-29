@@ -25,7 +25,7 @@ fn brute(f: &CnfFormula) -> BigUint {
 
 fn count(f: &CnfFormula, marks: Option<&Arc<GateMarks>>) -> BigUint {
     let components = vec![whole_formula_component(f)];
-    let build = |sub: &CnfFormula| Some(Arc::new(Vtree::balanced(sub.num_vars())));
+    let build = |_: usize, sub: &CnfFormula| Some(Arc::new(Vtree::balanced(sub.num_vars())));
     let run = CompileRun { marks, ..CompileRun::default() };
     model_count_streaming(&Engine::new(), f, &components, build, None, None, run).unwrap().0
 }

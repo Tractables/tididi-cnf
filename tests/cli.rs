@@ -788,6 +788,32 @@ fn save_tdd_reloads_through_the_library() {
     let _ = std::fs::remove_file(&resolved);
 }
 
+/// The diagram `--save-tdd` writes for a formula with equal components, whose
+/// variables alternate, is the formula's function: read under weights that
+/// give each assignment a bit of its own, it has the formula's models.
+#[test]
+fn a_saved_diagram_of_equal_components_is_the_formula() {
+    let part = |a: i32, b: i32, c: i32, d: i32, e: i32| vec![vec![a, b, -c], vec![-a, d, e], vec![-b, -d, c], vec![c, d, -e], vec![-a, -b, e]];
+    let clauses = [part(1, 3, 5, 7, 9), part(2, 4, 6, 8, 10)].concat();
+    let text: String = clauses.iter().map(|c| c.iter().map(|l| format!("{l} ")).collect::<String>() + "0\n").collect();
+    let cnf = common::tmp_path("equal_components.cnf");
+    std::fs::write(&cnf, format!("p cnf 10 {}\n{text}", clauses.len())).unwrap();
+    let saved = common::tmp_path("equal_components.tdd");
+    let saved_vtree = saved.with_extension("tdd.vtree");
+    let out = run(&["--save-tdd", saved.to_str().unwrap(), cnf.to_str().unwrap()], &[]);
+    assert!(out.ok(), "{}", out.stderr);
+    assert!(out.stderr.contains("equal components: 1 of 2"), "{}", out.stderr);
+    let home = tididi::vtree::Home::new(tididi::Vtree::from_text(&std::fs::read_to_string(&saved_vtree).unwrap()).unwrap());
+    let diagram = tididi::io::load_tdd(&saved, &home).unwrap();
+    for path in [cnf, saved, saved_vtree] {
+        let _ = std::fs::remove_file(path);
+    }
+    let integer = |bit: usize| num_rational::BigRational::from_integer(num_bigint::BigInt::from(1) << bit);
+    let bits: Vec<_> = (0..10).map(|v| tididi::diagram::LiteralWeights { negative: integer(0), positive: integer(1 << v) }).collect();
+    let models = common::models(&common::make_formula(10, clauses)).map(|model| integer(model as usize)).sum();
+    assert_eq!(diagram.evaluate(&tididi::diagram::RationalWeights::from_literals(&bits)).unwrap(), models);
+}
+
 // ── The MCC answer ───────────────────────────────────────────────────────────
 
 /// `--output-format mcc` prints the MCC output format's answer (data format

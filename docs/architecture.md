@@ -96,6 +96,7 @@ variables it left free — or a `GiveUp` that says why it has no diagram.
 |---|---|
 | `mod.rs` | `compile_cnf`, its options, result and `GiveUp`; the weighted count and the per-component streaming count the stages call; `release_failed_compile`, which gives back what a failed compile leaves on the engine and in the allocator before another compile starts on it. |
 | `component.rs` | The job one pass runs, the checks that the vtree and the split fit the formula, and the split: each component renumbered, compiled, moved onto one home and conjoined there. |
+| `twins.rs` | The equal components of a split, so that each distinct one is compiled or counted once. |
 | `step.rs` | `compile_component`, the bottom-up pass over one vtree, and its per-pass state. |
 | `scope.rs` | The vtree node each clause is conjoined at, and the clause order within a node. |
 | `batch.rs` | One node's clauses folded into its diagram, a batch at a time. |

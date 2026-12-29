@@ -32,7 +32,7 @@ fn streaming_loop_installs_the_wall_guard_for_a_direct_caller() {
     let (formula, components) = subject();
     let deadline = Instant::now() + Duration::from_secs(3600);
     let mut armed = Vec::new();
-    let build = |sub: &CnfFormula| {
+    let build = |_: usize, sub: &CnfFormula| {
         armed.push(eng.limits().armed().stop_rules().unconditional);
         Some(portfolio(sub))
     };
@@ -55,7 +55,7 @@ fn streaming_cannot_extend_or_clear_the_enclosing_deadline() {
     let _scope = eng.limits().edit(|s| s.with_deadline(Some(outer)));
     for child in [None, Some(Instant::now() + Duration::from_secs(3600))] {
         let mut observed = Vec::new();
-        let build = |sub: &CnfFormula| {
+        let build = |_: usize, sub: &CnfFormula| {
             observed.push(eng.limits().armed().stop_rules().unconditional);
             Some(portfolio(sub))
         };
@@ -235,7 +235,7 @@ fn the_compile_returns_its_peak_beside_the_diagram() {
     let job = CompileJob { deadline: None, output: PassOutput::Count, run: CompileRun::default(), constraints: None };
     let on_home = compile_component(eng, &formula, &home, job).unwrap();
     let (_, streamed_peak) =
-        model_count_streaming(eng, &formula, &components, |_| Some(Arc::clone(&vtree)), None, None, CompileRun::default()).unwrap();
+        model_count_streaming(eng, &formula, &components, |_, _| Some(Arc::clone(&vtree)), None, None, CompileRun::default()).unwrap();
     assert_eq!(streamed_peak, on_home.peak_pairs);
 }
 
@@ -244,7 +244,7 @@ fn the_compile_returns_its_peak_beside_the_diagram() {
 fn streaming_projected(formula: &CnfFormula, show: &[usize], components: &[Component]) -> BigUint {
     let forget: Vec<VarId> =
         (0..formula.num_vars()).filter(|&i| !show.contains(&(i as usize))).map(|i| VarId(i + 1)).collect();
-    let build = |f: &CnfFormula| Some(Arc::new(Vtree::balanced(f.num_vars())));
+    let build = |_: usize, f: &CnfFormula| Some(Arc::new(Vtree::balanced(f.num_vars())));
     model_count_streaming(&Engine::new(), formula, components, build, Some(&forget), None, CompileRun::default())
         .expect("no deadline is armed")
         .0
@@ -257,7 +257,7 @@ fn streaming_projected(formula: &CnfFormula, show: &[usize], components: &[Compo
 #[test]
 fn streaming_counts_match_brute_force() {
     let eng = &Engine::new();
-    let balanced = |f: &CnfFormula| Some(Arc::new(Vtree::balanced(f.num_vars())));
+    let balanced = |_: usize, f: &CnfFormula| Some(Arc::new(Vtree::balanced(f.num_vars())));
     // (variables, clauses, components)
     for (num_vars, clauses, components) in [
         (8, vec![vec![1, 2], vec![-1, -2], vec![3, 4], vec![4, 5], vec![6, 7], vec![-7, 8]], 3),

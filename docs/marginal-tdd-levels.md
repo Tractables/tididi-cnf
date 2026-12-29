@@ -73,7 +73,9 @@ marginal slots.
 `compile_cnf` holds every component's diagram and conjoins them. For a count
 alone, `model_count_streaming` (`src/compile/mod.rs`) compiles each
 component, reads its count, drops the diagram and multiplies, so the peak is
-the largest single component rather than the sum. The lift from a preprocessed
+the largest single component rather than the sum. Equal components
+(`src/compile/twins.rs`) are counted once and their count raised to their
+number; no vtree is asked for the others. The lift from a preprocessed
 formula back to the input (`ArjunReduction::lift_pow2` and the driver's
 own count lift) is folded once where a compile attempt's count is returned,
 outside this loop. Its callers are the MC compile attempt

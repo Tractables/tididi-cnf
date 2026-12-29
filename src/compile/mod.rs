@@ -30,6 +30,7 @@ mod reach;
 mod schedule;
 mod scope;
 mod step;
+mod twins;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -647,7 +648,9 @@ pub(crate) fn weighted_count(
 /// component's clauses are renumbered, `build_sub_vtree` builds its vtree,
 /// and its count multiplies into the product before its diagram is dropped,
 /// so the memory the count needs is the largest component's, not the sum.
-/// Each variable in no component doubles the product.
+/// Each variable in no component doubles the product. Equal components
+/// ([`twins::Twins`]) are counted once, and `build_sub_vtree`, handed the
+/// component's index and its renumbered formula, is asked for one vtree.
 ///
 /// `forget` makes it the count [`Output::ProjectedCount`] gives, onto the
 /// other variables: each component's count is divided by its own forgotten
@@ -674,7 +677,7 @@ pub(crate) fn model_count_streaming<F>(
     run: CompileRun<'_>,
 ) -> Result<(BigUint, usize), GiveUp>
 where
-    F: FnMut(&CnfFormula) -> Option<Arc<Vtree>>,
+    F: FnMut(usize, &CnfFormula) -> Option<Arc<Vtree>>,
 {
     let forget = reported(forget.map(|vars| formula_vars(formula, vars)).transpose())?;
 
@@ -692,13 +695,14 @@ where
 
     let mut total = BigUint::from(1u32);
     let mut peak = 0usize;
-    for comp in components {
+    let copies = twins::Twins::find(formula, components.iter(), forget.as_ref(), None, |_, _| true).copies();
+    for (k, comp) in components.iter().enumerate().filter(|&(k, _)| copies[k] > 0) {
         if deadline_passed(deadline) {
             return Err(GiveUp::Stopped);
         }
         component::remap_component_clauses_into(scratch, formula, comp);
         let sub_formula = scratch.sub();
-        let sub_vtree = build_sub_vtree(sub_formula).ok_or(GiveUp::Stopped)?;
+        let sub_vtree = build_sub_vtree(k, sub_formula).ok_or(GiveUp::Stopped)?;
         reported(component::check_vtree(sub_formula.num_vars(), &sub_vtree))?;
         let substituted = match run.marks {
             Some(marks) if forget.is_none() => gates::substitute(sub_formula, &sub_vtree, marks, &comp.local_to_global),
@@ -735,7 +739,7 @@ where
         if sub_count == BigUint::ZERO {
             return Ok((sub_count, peak));
         }
-        total *= sub_count;
+        total *= sub_count.pow(copies[k]);
     }
     total <<= component::streaming_free_var_count(formula, components, forget.as_ref());
     Ok((total, peak))

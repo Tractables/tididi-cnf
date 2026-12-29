@@ -5,6 +5,7 @@
 //! bottom-up pass in `step.rs`, and conjoined on one home here; [`CompileJob`]
 //! carries the caller's work order into that pass.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use tididi::Engine;
@@ -17,6 +18,7 @@ use crate::vtree::{Component, ComponentVtree};
 use super::{Compiled, GiveUp};
 use super::minimize::minimize_full;
 use super::step::compile_component;
+use super::twins::Twins;
 
 // ── Per-call compile inputs ──────────────────────────────────────────────────
 
@@ -306,7 +308,9 @@ pub(crate) fn detected_split(eng: &Engine, formula: &CnfFormula, detected: Vec<V
 /// its numbering, so its summed regions move onto the whole home under equal
 /// weights. Each
 /// component's sub-formula is remapped when its turn comes, so only one is
-/// alive at a time.
+/// alive at a time. A component equal to an earlier one ([`Twins`]) on an
+/// equal vtree is not compiled: it takes a copy of that one's diagram, moved
+/// onto its own variables.
 ///
 /// A component that gives up ends the compile with its give-up; an UNSAT
 /// component makes the result `Tdd::zero` on the whole home, and the rest
@@ -327,12 +331,33 @@ pub(crate) fn compile_split(
         .and_then(|renamed| Vtree::graft(&renamed, &free_vars))
         .map_err(|error| GiveUp::Invalid(format!("the components do not graft: {error}")))?;
     let home = home_for(eng, whole, weights.cloned(), job.output.marginalizes())?;
+    let twins = Twins::find(
+        formula,
+        components.iter().map(|c| &c.component),
+        forget,
+        weights.map(Weights::algebra),
+        |a, b| components[a].vtree.same_tree(&components[b].vtree),
+    );
+    let moved = |diagram: Cow<'_, Tdd>, map: &dyn Fn(VarId) -> VarId| match eng.transport(diagram, &home, map, 0) {
+        Ok((moved, _)) => Ok(moved),
+        Err(refused) => Err(match refused.error {
+            TransportError::Operation(e) => GiveUp::from_operation(eng, e),
+            structural => GiveUp::Invalid(format!("a component does not move onto the whole home: {structural}")),
+        }),
+    };
     let mut parts: Vec<Tdd> = Vec::with_capacity(components.len());
-    let mut forgotten = 0;
+    // The variables each component forgot, by component.
+    let mut forgot: Vec<usize> = Vec::with_capacity(components.len());
     let mut peak_pairs = 0;
     let mut scratch = RemapScratch::default();
-    for ComponentVtree { vtree: sub_vtree, component } in components {
+    for (k, ComponentVtree { vtree: sub_vtree, component }) in components.iter().enumerate() {
         let l2g = &component.local_to_global;
+        let first = twins.first(k);
+        if first < k {
+            parts.push(moved(Cow::Borrowed(&parts[first]), &|v| l2g[twins.local(v)])?);
+            forgot.push(forgot[first]);
+            continue;
+        }
         remap_component_clauses_into(&mut scratch, formula, component);
         let comp_forget;
         let output = match job.output {
@@ -357,20 +382,17 @@ pub(crate) fn compile_split(
             },
         };
         let comp = compile_component(eng, scratch.sub(), &own, CompileJob { output, ..job })?;
-        forgotten += comp.forgotten;
+        forgot.push(comp.forgotten);
         peak_pairs = peak_pairs.max(comp.peak_pairs);
         if comp.diagram.is_zero() {
             return Ok(Compiled { diagram: eng.zero(&home), forgotten: 0, peak_pairs });
         }
-        let (moved, _) = eng.transport(comp.diagram, &home, |v| l2g[v.idx()], 0).map_err(|refused| match refused.error {
-            TransportError::Operation(e) => GiveUp::from_operation(eng, e),
-            structural => GiveUp::Invalid(format!("a component does not move onto the whole home: {structural}")),
-        })?;
-        parts.push(moved);
+        parts.push(moved(Cow::Owned(comp.diagram), &|v| l2g[v.idx()])?);
     }
     // No compile sees a free variable, so a projected one is counted as
     // forgotten here: the count then covers every projected ×2 on every plan.
-    forgotten += forget.map_or(0, |forget| free_vars.iter().filter(|v| forget.contains(v)).count());
+    let forgotten = forgot.iter().sum::<usize>()
+        + forget.map_or(0, |forget| free_vars.iter().filter(|v| forget.contains(v)).count());
     while parts.len() > 1 {
         let mut pairs = parts.into_iter();
         let mut folded = Vec::with_capacity(pairs.len().div_ceil(2));

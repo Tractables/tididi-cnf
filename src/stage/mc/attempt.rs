@@ -48,12 +48,10 @@ pub(super) struct CompileAttempt {
 /// logged as `[mc] compile: panicked: ...`.
 pub(super) fn count_attempt(run: &Run<'_>, attempt: CompileAttempt, deadline: Option<Instant>) -> Result<Counted, Stopped> {
     let CompileAttempt { formula, components, lift_pow2, marks } = attempt;
-    let (components, vtrees): (Vec<_>, Vec<_>) = components.into_iter().map(|cv| (cv.component, cv.vtree)).unzip();
-    // The compile asks for one vtree per component, in order.
-    let mut vtrees = vtrees.into_iter();
+    let (components, mut vtrees): (Vec<_>, Vec<_>) = components.into_iter().map(|cv| (cv.component, Some(cv.vtree))).unzip();
     let compile = crate::compile::CompileRun { marks: marks.as_ref(), ..run.compile };
     let (count, peak) = compiled(run, "[mc] compile", || {
-        model_count_streaming(run.eng, &formula, &components, |_sub| vtrees.next(), None, deadline, compile)
+        model_count_streaming(run.eng, &formula, &components, |k, _sub| vtrees[k].take(), None, deadline, compile)
     })?;
     Ok((count << lift_pow2, peak))
 }

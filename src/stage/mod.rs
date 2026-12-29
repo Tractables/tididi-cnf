@@ -167,7 +167,7 @@ impl Run<'_> {
 fn count_streaming(run: &Run<'_>, formula: &CnfFormula, forget: Option<&[VarId]>) -> Result<(BigUint, usize), GiveUp> {
     let components = split_components(formula, run.config.vtree_spec());
     let options = run.tree_options(run.deadline);
-    let build = |component: &CnfFormula| {
+    let build = |_: usize, component: &CnfFormula| {
         let spec = if component.num_vars() <= 30 { "minfill-primal" } else { run.config.vtree_spec() };
         built_or_give_up(run.config.work.time_vtree(|| build_vtree(component, spec, &options)))
     };
