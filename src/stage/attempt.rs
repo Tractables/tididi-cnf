@@ -11,7 +11,7 @@ use vitri::cnf::CnfFormula;
 
 use crate::Error;
 use crate::budget::deadline_passed;
-use crate::compile::{GiveUp, release_failed_compile};
+use crate::compile::{CompileRun, GiveUp, PairMark, release_failed_compile};
 use crate::vtree::VtreeBuild;
 
 use super::{RETRY_VTREE_SPEC, Run, bisect_retry_applies, isolated};
@@ -112,6 +112,30 @@ pub(super) fn compiled<T>(
         Ok(Err(give_up)) => Err(Stopped::of(run, give_up)),
         Err(msg) => Err(Stopped::Panicked(msg)),
     }
+}
+
+/// The address space behind each output pair of a first compile's pair mark
+/// ([`first_compile`]): a list of 8-byte pairs takes this much while it
+/// doubles, the old copy beside the new.
+const RETRY_MARK_BYTES: u64 = 24;
+
+/// The pair mark ([`CompileRun::pair_mark`]) of a first compile under an
+/// address-space limit of `limit` bytes: one pair for each
+/// [`RETRY_MARK_BYTES`], when a `retry` follows a give-up and there is a
+/// limit.
+fn pair_mark(retry: bool, limit: Option<u64>) -> Option<u64> {
+    limit.filter(|_| retry).map(|bytes| bytes / RETRY_MARK_BYTES)
+}
+
+/// What the run sets for its first compile, on the portfolio's `pick`: a pair
+/// mark where the bisection retry would follow a give-up now
+/// ([`bisect_retry_applies`]), so that the retry starts there and not when
+/// memory runs out. `mark` says how the mark follows the compile
+/// ([`PairMark::Fixed`] or [`PairMark::ByProgress`]). The plain compile and the
+/// model count both start here.
+pub(super) fn first_compile<'a>(run: &Run<'a>, pick: Option<&str>, mark: fn(u64) -> PairMark) -> CompileRun<'a> {
+    let retry = bisect_retry_applies(run.config.explicit_vtree(), pick, run.deadline, Instant::now());
+    CompileRun { pair_mark: pair_mark(retry, crate::mem::rlimit_as_bytes()).map(mark), ..run.compile }
 }
 
 /// The bisection retry's tree for `formula`, after its first compile on the

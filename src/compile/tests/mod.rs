@@ -447,3 +447,13 @@ fn table_and_merge_refusals_give_up() {
     let e = super::GiveUp::from_operation(&eng, OperationError::WideCoefficient);
     assert!(matches!(e, super::GiveUp::Refused { limit: OperationError::WideCoefficient, .. }));
 }
+
+/// A mark by progress grows with the share of the clauses folded, from its
+/// least share; a fixed one does not move.
+#[test]
+fn a_pair_mark_by_progress_follows_the_clauses() {
+    let mark = PairMark::ByProgress(1000);
+    assert_eq!([0, 25, 50, 100].map(|folded| mark.at(folded, 100)), [250, 250, 500, 1000]);
+    assert_eq!(mark.at(0, 0), 250);
+    assert_eq!(PairMark::Fixed(1000).at(0, 100), 1000);
+}

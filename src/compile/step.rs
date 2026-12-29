@@ -72,6 +72,8 @@ pub(crate) struct PassState {
     pub(crate) cluster_tried: Vec<u8>,
     /// The largest pair count any step's diagram reached during the pass.
     pub(crate) peak_size: usize,
+    /// The clauses of the vtree nodes done.
+    pub(crate) folded: usize,
 }
 
 impl PassState {
@@ -123,6 +125,11 @@ impl DiagramClauses {
     pub(crate) fn push(&mut self, literals: impl IntoIterator<Item = Literal>) {
         self.literals.extend(literals);
         self.bounds.push(self.literals.len() as u32);
+    }
+
+    /// The number of clauses.
+    pub(crate) fn len(&self) -> usize {
+        self.bounds.len() - 1
     }
 
     /// Clause `i`'s literals, indexed as they are in the formula.
@@ -205,6 +212,8 @@ fn compile_pass(
         if let ControlFlow::Break(out) = check_step(eng, vtree, step, &mut state, t) {
             return out;
         }
+        state.folded += clauses_at[t.idx()].len();
+        super::move_pair_mark(eng, job.run.pair_mark, state.folded, clauses.len());
     }
 
     // Internal levels: conjoin child TDDs, then accumulate any clauses scoped
@@ -221,6 +230,8 @@ fn compile_pass(
         if let ControlFlow::Break(out) = check_step(eng, vtree, step, &mut state, t) {
             return out;
         }
+        state.folded += clauses_at[t.idx()].len();
+        super::move_pair_mark(eng, job.run.pair_mark, state.folded, clauses.len());
         if let Err(e) = marginalize_and_rotate(eng, t, &ctx, &mut state, vtree) {
             return Err(GiveUp::from_operation(eng, e));
         }

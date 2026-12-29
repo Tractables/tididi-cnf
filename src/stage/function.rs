@@ -15,12 +15,12 @@ use tididi::vtree::{Home, Vtree};
 use vitri::cnf::CnfFormula;
 
 use crate::Error;
-use crate::compile::{CompileOptions, CompileRun, Compiled, ComponentPlan, GiveUp, compile_with, reported};
+use crate::compile::{CompileOptions, CompileRun, Compiled, ComponentPlan, GiveUp, PairMark, compile_with, reported};
 use crate::frontend::CompileFrontendAttempt;
 use crate::output::{AnsweredBy, CompileAnswer, PreprocessReport};
 use crate::vtree::VtreeBuild;
 
-use super::attempt::{Stopped, compiled, retry_on_bisection};
+use super::attempt::{Stopped, compiled, first_compile, retry_on_bisection};
 use super::{RETRY_VTREE_SPEC, Run, bisect_retry_applies};
 
 /// The plain compile of `formula`: vitri's `compile` preprocessing, the
@@ -135,7 +135,7 @@ fn compile_attempt(run: &Run<'_>, attempt: CompileFrontendAttempt) -> Result<Com
 /// gets the retry. A diagram the library stores in few bytes a pair can also
 /// grow long past what the bisection needs before memory runs out, so a
 /// conjunction of the first compile stops at a number of output pairs
-/// ([`pair_mark`]), which no layout moves. The retry has no such mark and runs
+/// ([`first_compile`]), which no layout moves. The retry has no such mark and runs
 /// to the run's wall, and a retry that gives up is the run's
 /// give-up: the circuit is the answer, so there is no cheaper stage to fall
 /// back to.
@@ -153,8 +153,7 @@ fn compile_with_retry(
     let retry = bisect_retry_applies(run.config.explicit_vtree(), pick, run.deadline, now);
     let until_retry = CompileRun {
         retry_cut: retry_cut(retry, run.deadline, now),
-        pair_mark: pair_mark(retry, crate::mem::rlimit_as_bytes()),
-        ..run.compile
+        ..first_compile(run, pick, PairMark::Fixed)
     };
     let first = match compile_on(run, reduced, built, until_retry) {
         Ok(compiled) => return Ok((compiled, AnsweredBy::Compile)),
@@ -179,19 +178,6 @@ const RETRY_RESERVE: f64 = 0.25;
 fn retry_cut(retry: bool, deadline: Option<Instant>, now: Instant) -> Option<Instant> {
     let deadline = deadline.filter(|_| retry)?;
     Some(deadline - deadline.saturating_duration_since(now).mul_f64(RETRY_RESERVE))
-}
-
-/// The address space behind each output pair of the plain compile's pair mark
-/// ([`pair_mark`]): a list of 8-byte pairs takes this much while it doubles,
-/// the old copy beside the new.
-const RETRY_MARK_BYTES: u64 = 24;
-
-/// The pair mark ([`CompileRun::pair_mark`]) of the plain compile on its first
-/// tree under an address-space limit of `limit` bytes: one pair for each
-/// [`RETRY_MARK_BYTES`], when a `retry` follows a give-up and there is a
-/// limit.
-fn pair_mark(retry: bool, limit: Option<u64>) -> Option<u64> {
-    limit.filter(|_| retry).map(|bytes| bytes / RETRY_MARK_BYTES)
 }
 
 /// One compile of `reduced` on `built`, its component vtrees as the plan and

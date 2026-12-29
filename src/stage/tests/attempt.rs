@@ -73,3 +73,12 @@ fn a_panicking_compile_is_a_stop() {
     assert_eq!(compiled(&run, "[test] compile", || Err::<(), _>(GiveUp::Stopped)), Err(Stopped::OwnDeadline));
     assert_eq!(compiled(&run, "[test] compile", || Ok::<_, GiveUp>(7)), Ok(7));
 }
+
+/// The pair mark is a share of the address-space limit; a run with no retry
+/// to follow, or no limit, has none.
+#[test]
+fn the_pair_mark_follows_the_memory_limit() {
+    assert_eq!(pair_mark(true, Some(RETRY_MARK_BYTES * 1000)), Some(1000));
+    assert_eq!(pair_mark(false, Some(RETRY_MARK_BYTES * 1000)), None);
+    assert_eq!(pair_mark(true, None), None);
+}

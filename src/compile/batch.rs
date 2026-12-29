@@ -126,6 +126,7 @@ pub(crate) fn batch_accumulate(
     let mut i = 0;
     while i < clauses.len() {
         if deadline_passed(ctx.job.deadline) { return Err(OperationError::Stopped); }
+        super::move_pair_mark(eng, ctx.job.run.pair_mark, state.folded + i, ctx.clauses.len());
         let start_clause = i;
         let stop = BatchStop::for_fold(vtree, clauses, floor, limit, acc.as_ref(), streaming.as_ref());
         let (batch, next) = stop.build_one_batch(eng, ctx, start_clause)?;

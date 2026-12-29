@@ -18,12 +18,12 @@ use std::time::{Duration, Instant};
 
 use vitri::bundle::{FrontendRetryConfig, FrontendSession};
 use vitri::cnf::CnfFormula;
-use crate::compile::release_failed_compile;
+use crate::compile::{PairMark, release_failed_compile};
 use crate::config::Config;
 use crate::frontend::record::ArjunReduction;
 use crate::frontend::{FrontendVtree, McFrontendAttempt, mc_frontend_attempt};
 use crate::output::AnsweredBy;
-use crate::stage::attempt::{Stopped, retry_on_bisection};
+use crate::stage::attempt::{Stopped, first_compile, retry_on_bisection};
 use crate::stage::{PORTFOLIO_VTREE_SPEC, RETRY_VTREE_SPEC, Run};
 use crate::vtree::VtreeBuild;
 
@@ -450,12 +450,15 @@ pub(super) fn count_primary(
     vtree: VtreeBuild,
     no_sbva: Option<NoSbvaRoute<'_>>,
 ) -> Option<Recovered> {
-    // The first compile runs to the run's deadline; the fallbacks run only
-    // when it fails before that.
-    let first = || count_attempt(run, attempt_from_vitri_build(ar.formula.clone(), vtree, ar.lift_pow2), run.deadline);
     // The tree is named before the compile starts, as the plain compile does,
     // so a run that gives up still says which tree it was on.
     let pick = run.announce_tree("[mc] compile: start", " on ");
+    // The first compile runs to the run's deadline; the fallbacks run only
+    // when it fails before that.
+    let first = || {
+        let run = Run { compile: first_compile(run, pick.as_deref(), PairMark::ByProgress), ..*run };
+        count_attempt(&run, attempt_from_vitri_build(ar.formula.clone(), vtree, ar.lift_pow2), run.deadline)
+    };
     let fallbacks = |stopped: &Stopped| {
         Cascade {
             kept: Some(&ar),
@@ -483,7 +486,10 @@ pub(super) fn count_without_reduction(
     // Named before the compile starts, as on the primary compile, so a run
     // that gives up still says which tree it was on.
     let pick = run.announce_tree("[mc] compile: no kept reduction — compiling the simplified formula", " on ");
-    let first = || count_attempt(run, attempt_from_vitri_build(formula.clone(), vtree, 0), run.deadline);
+    let first = || {
+        let run = Run { compile: first_compile(run, pick.as_deref(), PairMark::ByProgress), ..*run };
+        count_attempt(&run, attempt_from_vitri_build(formula.clone(), vtree, 0), run.deadline)
+    };
     let fallbacks = |stopped: &Stopped| {
         Cascade {
             pick: pick.as_deref(),

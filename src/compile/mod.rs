@@ -37,7 +37,7 @@ use std::time::Instant;
 
 use num_bigint::BigUint;
 use tididi::{Engine, OperationError};
-use tididi::limits::StopAt;
+use tididi::limits::{LimitConfig, StopAt};
 use tididi::diagram::{Arithmetic, RationalWeights, Tdd, WeightValue, Weights};
 use tididi::vtree::{VarId, Vtree};
 use vitri::cnf::CnfFormula;
@@ -97,11 +97,38 @@ pub(crate) struct CompileRun<'a> {
     /// [`OperationError::OutputCap`] would stop it, so that a retry on another
     /// vtree starts there whatever the library's bytes per pair; `None` sets
     /// no such mark.
-    pub(crate) pair_mark: Option<u64>,
+    pub(crate) pair_mark: Option<PairMark>,
     /// The marked gates of the formula, which each component's compile
     /// evaluates in place of their variables ([`gates`]); a plain model
     /// count's, when vitri marked some.
     pub(crate) marks: Option<&'a std::sync::Arc<vitri::preprocess::GateMarks>>,
+}
+
+/// Where a compile stops a conjunction for its output ([`CompileRun::pair_mark`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PairMark {
+    /// At this many pairs.
+    Fixed(u64),
+    /// At this many pairs times the share of the component's clauses folded so
+    /// far, and never below [`PairMark::LEAST_SHARE`] of them.
+    ByProgress(u64),
+}
+
+impl PairMark {
+    /// The least share a mark by progress takes: early in a compile the share
+    /// of the clauses says little, and a small output costs little.
+    const LEAST_SHARE: f64 = 0.25;
+
+    /// The pairs of the mark once `folded` of `clauses` are in.
+    fn at(self, folded: usize, clauses: usize) -> u64 {
+        match self {
+            PairMark::Fixed(pairs) => pairs,
+            PairMark::ByProgress(pairs) => {
+                let share = folded as f64 / clauses.max(1) as f64;
+                (pairs as f64 * share.clamp(Self::LEAST_SHARE, 1.0)) as u64
+            }
+        }
+    }
 }
 
 /// Why a compile has no diagram to return.
@@ -176,6 +203,26 @@ impl GiveUp {
             eprintln!("[compile] stopped: {self}");
         }
     }
+}
+
+/// Arm `mark` ([`CompileRun::pair_mark`]) on `eng` until the scope drops.
+fn pair_mark_scope(eng: &Engine, mark: Option<PairMark>) -> Option<tididi::limits::LimitScope<'_>> {
+    let pairs = mark?.at(0, 1);
+    Some(eng.limits().edit(|config| stopping_at(config, pairs)))
+}
+
+/// Move a mark by progress, armed by [`pair_mark_scope`], to where it stands
+/// with `folded` of `clauses` in.
+fn move_pair_mark(eng: &Engine, mark: Option<PairMark>, folded: usize, clauses: usize) {
+    if let Some(mark @ PairMark::ByProgress(_)) = mark {
+        let _before = eng.limits().install(stopping_at(eng.limits().armed(), mark.at(folded, clauses)));
+    }
+}
+
+/// `config` with its conjunctions stopped at `pairs` output pairs.
+fn stopping_at(config: LimitConfig, pairs: u64) -> LimitConfig {
+    let rules = config.stop_rules().with_after_pairs(Some((pairs, StopAt::WorkUnits(0))));
+    config.with_stop_rules(rules)
 }
 
 /// Whether the operation that just stopped had reached the pair mark
@@ -475,12 +522,7 @@ pub(crate) fn compile_with(
     // The apply-level deadline, whose Drop restores the previous value on every
     // return and panic path.
     let _apply_deadline = deadline_scope(eng, deadline);
-    let _pair_mark = run.pair_mark.map(|pairs| {
-        eng.limits().edit(|config| {
-            let rules = config.stop_rules().with_after_pairs(Some((pairs, StopAt::WorkUnits(0))));
-            config.with_stop_rules(rules)
-        })
-    });
+    let _pair_mark = pair_mark_scope(eng, run.pair_mark);
 
     component::check_vtree(formula.num_vars(), vtree)?;
     if let ComponentPlan::Split(components) = plan {
@@ -646,6 +688,7 @@ where
     let scratch = &mut component::RemapScratch::default();
     // Restored when the count returns, on every path.
     let _apply_deadline_guard = deadline_scope(eng, deadline);
+    let _pair_mark = pair_mark_scope(eng, run.pair_mark);
 
     let mut total = BigUint::from(1u32);
     let mut peak = 0usize;
