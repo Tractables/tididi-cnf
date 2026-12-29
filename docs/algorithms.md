@@ -216,9 +216,12 @@ names the one that answered ([`stats.md`](stats.md)).
   the library stores a pair in. The retry builds its tree in the time left, and
   one that cannot finish the tree gives up. Nothing follows the retry. Under
   `mc` the same retry is the first fallback when the first compile runs out of
-  memory: it compiles the same formula on the bisection, and when another
-  fallback follows it stops after a quarter of the time limit, leaving the rest
-  to that fallback.
+  memory or stops at its output pairs: it compiles the same formula on the
+  bisection, and when another fallback follows it stops after a quarter of the
+  time limit, leaving the rest to that fallback. A count's mark grows with the
+  compile: it is one pair for every 24 bytes times the share of the clauses
+  folded so far, a quarter at least, since an output that is large with most of
+  the clauses still to come seldom leads to a count.
 - **Monotone reduction** (`monotone-reduction`). Under `mc`, the run asks
   vitri to skip Arjun on a monotone formula, one in which every variable
   occurs in one polarity only: its compile usually answers sooner without the

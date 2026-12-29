@@ -454,7 +454,7 @@ pub(super) fn count_primary(
     // so a run that gives up still says which tree it was on.
     let pick = run.announce_tree("[mc] compile: start", " on ");
     // The first compile runs to the run's deadline; the fallbacks run only
-    // when it fails before that.
+    // when it fails or stops at its pair mark before that.
     let first = || {
         let run = Run { compile: first_compile(run, pick.as_deref(), PairMark::ByProgress), ..*run };
         count_attempt(&run, attempt_from_vitri_build(ar.formula.clone(), vtree, ar.lift_pow2), run.deadline)
