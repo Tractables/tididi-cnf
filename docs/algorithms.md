@@ -84,6 +84,12 @@ Two extremes for handling local clauses at a vtree node:
   turns wide before the floor is unlike the absorbed batches that earned the
   extension, and merging it wide into a wide accumulator multiplies the
   product.
+- **Pair bound.** Below the floor a batch also closes once it holds more than
+  `BATCH_FREE_PAIRS` pairs and more than `BATCH_MERGE_COST_RATIO` times the
+  accumulator's: from there the next clause costs more than a merge. Clauses
+  that each join a variable of the left child to one of the right triple the
+  batch's pairs one by one, and an accumulator too narrow for the width cap
+  may rule nearly all of them out.
 - **Large floor.** A node whose fold starts from an accumulator of more than
   `BATCH_LARGE_ENTRY_PAIRS` pairs uses `BATCH_LARGE_SIZE` and
   `BATCH_LARGE_WIDTH_LIMIT` as its floor and below-floor cap instead

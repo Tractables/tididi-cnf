@@ -2,11 +2,12 @@
 //!
 //! A node's clauses are not conjoined one by one into the accumulator: runs
 //! of them, the batches, are each built into a diagram first, and the batch
-//! is merged. `build_one_batch` decides where a batch stops (the floor and
-//! its width cap, an extension past the floor that weighs the batch's build
-//! cost against the merge's accumulator cost, UNSAT), `merge_batch` merges
-//! one batch and says whether the accumulator went UNSAT and whether the
-//! merge stayed absorbing, and `batch_accumulate` is the fold over the two.
+//! is merged. `build_one_batch` decides where a batch stops (the floor, its
+//! width cap and its pair bound, an extension past the floor that weighs the
+//! batch's build cost against the merge's accumulator cost, UNSAT),
+//! `merge_batch` merges one batch and says whether the accumulator went UNSAT
+//! and whether the merge stayed absorbing, and `batch_accumulate` is the fold
+//! over the two.
 //! The width caps are here as well. `step.rs` decides which node is folded and when.
 
 use std::collections::HashMap;
@@ -26,8 +27,9 @@ use super::step::{DiagramClauses, PassState, StepContext};
 
 /// Clauses per batch below which a batch never stops for its cost, the floor
 /// ([`BatchStop::build_one_batch`]): every batch folds this many clauses unless the
-/// node's clauses run out, the batch goes UNSAT or its width passes
-/// [`BATCH_WIDTH_LIMIT`]. A batch that may not extend stops here. A fold that
+/// node's clauses run out, the batch goes UNSAT, its width passes
+/// [`BATCH_WIDTH_LIMIT`] or its pairs outgrow the accumulator's
+/// ([`BATCH_FREE_PAIRS`]). A batch that may not extend stops here. A fold that
 /// starts from a large accumulator uses [`BATCH_LARGE_SIZE`] instead
 /// ([`batch_floor`]).
 const BATCH_SIZE: usize = 32;
@@ -45,10 +47,20 @@ const BATCH_WIDTH_LIMIT: usize = 256;
 /// multiplies the merge's unreduced product.
 const BATCH_WIDTH_GUARD: usize = 1024;
 
+/// Pairs up to which a batch below the floor grows whatever the accumulator's
+/// size. Past them it stops once its pairs, what conjoining the next clause
+/// reads, exceed the merge's cost, [`BATCH_MERGE_COST_RATIO`] times the
+/// accumulator's pairs. Clauses that each join a variable of one side to one
+/// of the other triple a batch's pairs one by one, and an accumulator too
+/// narrow for a width cap ([`UNCAPPED_ACC_WIDTH`]) may rule nearly all of the
+/// pairs out.
+const BATCH_FREE_PAIRS: usize = 10_000;
+
 /// How many times more one merge costs per accumulator pair than conjoining
-/// one clause into a batch costs per batch pair; the extension past the floor
-/// weighs the two ([`BatchStop::build_one_batch`]). A merge conjoins and reduces the
-/// whole accumulator, where a batch conjoin touches only the batch.
+/// one clause into a batch costs per batch pair; the pair bound below the
+/// floor and the extension past it weigh the two
+/// ([`BatchStop::build_one_batch`]). A merge conjoins and reduces the whole
+/// accumulator, where a batch conjoin touches only the batch.
 const BATCH_MERGE_COST_RATIO: usize = 5;
 
 /// A merge is absorbing when its unreduced product holds at most this
@@ -337,7 +349,8 @@ impl<'a> BatchStop<'a> {
     }
 
     /// The accumulator's pair count (0 before the first merge), cached by
-    /// the diagram and shared by extension and absorption checks.
+    /// the diagram and shared by the pair bound and the extension and
+    /// absorption checks.
     fn acc_pairs(&self) -> usize {
         self.acc.map_or(0, gate_size)
     }
@@ -350,12 +363,14 @@ impl<'a> BatchStop<'a> {
     /// its floor and its extension say:
     ///
     /// - **Floor.** Every batch keeps folding until it holds `self.floor`
-    ///   clauses or its width exceeds `self.width_cap`, so the merge with a
-    ///   wide accumulator that follows stays cheap. A batch the cap stops
-    ///   stops even when it may extend: a batch that turns wide before the
-    ///   floor is not behaving like the absorbed batches that earned the
-    ///   extension, and merging it wide into a wide accumulator multiplies
-    ///   the merge's product. A batch that may not extend
+    ///   clauses, its width exceeds `self.width_cap`, so the merge with a
+    ///   wide accumulator that follows stays cheap, or its pairs pass
+    ///   [`BATCH_FREE_PAIRS`] and `BATCH_MERGE_COST_RATIO * A` (`A` as below),
+    ///   so a batch whose clauses multiply it meets the accumulator before it
+    ///   outgrows it. Both stop even a batch that may extend: one that turns
+    ///   wide before the floor is not behaving like the absorbed batches that
+    ///   earned the extension, and merging it wide into a wide accumulator
+    ///   multiplies the merge's product. A batch that may not extend
     ///   (`self.limit == self.floor`) stops at the floor.
     /// - **Extension.** Past the floor, a merge costs time in proportion to
     ///   the accumulator's pairs, nearly independent of the batch, while
@@ -379,7 +394,7 @@ impl<'a> BatchStop<'a> {
     /// unnamed move no width stop; the walk runs only when the arena width
     /// passes the cap that applies. The pairs are the arena's. The accumulator's
     /// pair count is its cached one ([`BatchStop::acc_pairs`]), which the
-    /// extension decision and the merge's absorption check share.
+    /// stop decisions and the merge's absorption check share.
     ///
     /// Returns the built batch and the index of the next clause, at least
     /// `start + 1`: the first clause is always taken. A one-clause batch
@@ -388,8 +403,9 @@ impl<'a> BatchStop<'a> {
     /// accumulator. So when the accumulator is live and the end of the clause
     /// list or `self.limit` ends the batch after its first clause, both known
     /// before any diagram exists, no diagram is built and the batch is
-    /// [`BuiltBatch::SingleClause`]. UNSAT and the width caps are tested only
-    /// once a second clause is in, so they never end a batch at one clause.
+    /// [`BuiltBatch::SingleClause`]. UNSAT, the width caps and the pairs are
+    /// tested only once a second clause is in, so they never end a batch at
+    /// one clause.
     fn build_one_batch<'c>(
         &self,
         eng: &Engine,
@@ -413,10 +429,9 @@ impl<'a> BatchStop<'a> {
             Some(c) => constraint_diagram(eng, vtree, c)?,
             None => eng.clause(vtree, diagram_clauses.get(clauses[start]).iter().copied())?,
         };
-        let may_extend = self.limit > self.floor;
         let mut reach = ReachScratch::default();
         let mut built = 0usize;
-        let mut pairs = if may_extend { gate_size(&local) } else { 0 };
+        let mut pairs = gate_size(&local);
         let mut holds_completion = self.completes(start);
         let mut i = start + 1;
         let mut batch_count = 1;
@@ -435,10 +450,8 @@ impl<'a> BatchStop<'a> {
             if width > cap {
                 width = reach.reached_width(&local);
             }
-            if may_extend {
-                built += pairs;
-                pairs = gate_size(&local);
-            }
+            built += pairs;
+            pairs = gate_size(&local);
             if self.stops_after(batch_count, width, holds_completion, built, pairs) {
                 break;
             }
@@ -447,10 +460,12 @@ impl<'a> BatchStop<'a> {
     }
 
     /// Whether the batch should stop after folding `batch_count` clauses: below
-    /// `self.floor`, `self.width_cap` stops the batch; at or above `self.floor`,
-    /// the batch stops unless `self.limit > self.floor`, no marginalize target
-    /// has completed, `width <= self.guard`, and the next step's amortized build
-    /// cost stays below the merge cost.
+    /// `self.floor`, `self.width_cap` stops the batch, and so do more than
+    /// [`BATCH_FREE_PAIRS`] pairs once the next clause's build cost exceeds the
+    /// merge cost; at or above `self.floor`, the batch stops unless
+    /// `self.limit > self.floor`, no marginalize target has completed,
+    /// `width <= self.guard`, and the next step's amortized build cost stays
+    /// below the merge cost.
     fn stops_after(
         &self,
         batch_count: usize,
@@ -459,14 +474,14 @@ impl<'a> BatchStop<'a> {
         built: usize,
         pairs: usize,
     ) -> bool {
+        let merge_cost = || BATCH_MERGE_COST_RATIO.saturating_mul(self.acc_pairs());
         if batch_count < self.floor {
-            return width > self.width_cap;
+            return width > self.width_cap || (pairs > BATCH_FREE_PAIRS && pairs > merge_cost());
         }
         if self.limit <= self.floor || holds_completion || width > self.guard {
             return true;
         }
-        batch_count.saturating_mul(pairs)
-            >= built.saturating_add(BATCH_MERGE_COST_RATIO.saturating_mul(self.acc_pairs()))
+        batch_count.saturating_mul(pairs) >= built.saturating_add(merge_cost())
     }
 }
 

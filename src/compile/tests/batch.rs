@@ -1,5 +1,8 @@
 use super::*;
-use tididi::vtree::VarId;
+use tididi::vtree::{VarId, Vtree};
+
+use crate::compile::component::{CompileJob, PassOutput};
+use crate::test_support::dimacs;
 
 /// Uncapped through an accumulator width of `UNCAPPED_ACC_WIDTH`, the given
 /// limit above.
@@ -42,4 +45,33 @@ fn reached_on_every_level_of_a_pruned_diagram_is_its_width() {
     let mut reach = ReachScratch::default();
     assert_eq!(reach.reached_width(&diagram), diagram.max_width());
     assert_eq!(reach.reached_width(&diagram), diagram.max_width());
+}
+
+/// Ten clauses `x_i ∨ y_i` at the node joining the `x` to the `y` triple the
+/// batch's pairs one by one. The batch stops before its floor when it meets no
+/// accumulator, and grows on when the accumulator's pairs outweigh its own.
+#[test]
+fn a_batch_that_multiplies_its_pairs_stops_before_the_floor() {
+    let eng = &Engine::new();
+    let n = 10;
+    let side = |from: u32| Vtree::balanced_over(&(from..from + n).map(VarId).collect::<Vec<_>>()).unwrap();
+    let vtree = Home::new(Vtree::join(&side(1), &side(1 + n)).unwrap());
+    let clauses: Vec<[i32; 2]> = (1..=n as i32).map(|x| [x, x + n as i32]).collect();
+    let clauses = DiagramClauses::new(&dimacs(2 * n, &clauses));
+    let job = CompileJob { deadline: None, output: PassOutput::Function, run: Default::default(), constraints: None };
+    let ctx = StepContext { job, clauses: &clauses, clauses_at: &[], marginalize_schedule: None, constraints: None };
+    let order: Vec<usize> = (0..n as usize).collect();
+    let floor = batch_floor(None);
+    assert!(order.len() < floor.size);
+    let stop = |acc| BatchStop::for_fold(&vtree, &order, floor, floor.size, acc, None);
+    let (BuiltBatch::Diagram(batch), next) = stop(None).build_one_batch(eng, &ctx, 0).unwrap() else {
+        panic!("ten clauses build a diagram");
+    };
+    assert!(next < order.len());
+    let pairs = gate_size(&batch);
+    assert!((BATCH_FREE_PAIRS + 1..=3 * BATCH_FREE_PAIRS).contains(&pairs));
+    assert!(!stop(Some(&batch)).stops_after(next, 0, false, 0, pairs));
+
+    let whole = batch_accumulate(eng, &order, &ctx, &vtree, None, &mut PassState::default(), None).unwrap().unwrap();
+    assert_eq!(whole.model_count().unwrap(), 3u32.pow(n).into());
 }
